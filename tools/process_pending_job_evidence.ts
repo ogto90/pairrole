@@ -45,13 +45,21 @@ function parseUserId(argv: string[]): string {
   return value.trim()
 }
 
-async function main(): Promise<void> {
-  const ids = parseIds(process.argv.slice(2))
-  const userId = parseUserId(process.argv.slice(2))
-  const runId = randomUUID()
-  const timestamp = new Date().toISOString()
-  const store = await createSupabaseDiscoveryStoreFromEnv()
-  const profile = await store.getActiveSearchProfile(userId)
+type DiscoveryStore = Awaited<ReturnType<typeof createSupabaseDiscoveryStoreFromEnv>>
+type SearchProfile = Awaited<ReturnType<DiscoveryStore["getActiveSearchProfile"]>>
+
+/**
+ * Re-check liveness and hydrate JDs for stored jobs, persisting the outcome.
+ * A confirmed-active listing is never downgraded by an inconclusive check.
+ * Shared by explicit dashboard retries and the scheduled stale-listing sweep.
+ */
+export async function processJobEvidence(input: {
+  store: DiscoveryStore
+  profile: SearchProfile
+  userId: string
+  ids: number[]
+}) {
+  const { store, profile, userId, ids } = input
   const rows = await store.loadJobsByIds(ids)
   const byId = new Map(rows.map((row) => [Number(row.id), row]))
   const missing = ids.filter((id) => !byId.has(id))
@@ -107,6 +115,7 @@ async function main(): Promise<void> {
         ? row?.availability_status
         : job.validation?.status ?? row?.availability_status ?? "unknown",
       prior_active_preserved: preserveConfirmedActiveLifecycle(row?.availability_status, job.validation?.status),
+      availability_reason: job.validation?.reason ?? null,
       role: result.roleClassifications.get(discoveryKey(job)) ?? "unclassified",
       eligibility: {
         role: result.roleClassifications.get(discoveryKey(job)) ?? "unclassified",
@@ -120,8 +129,20 @@ async function main(): Promise<void> {
       description_kind: job.descriptionKind,
     }
   })
-  const artifactPath = await writeEvidenceBatchArtifact({ runId, userId, searchProfileId: profile.id, jobIds: ids, timestamp, stage: "liveness_and_jd_hydration", result: { stats: result.stats, jobs: report } })
-  process.stdout.write(`${JSON.stringify({ runId, artifactPath, timestamp, stage: "liveness_and_jd_hydration", jobIds: ids, stats: result.stats, jobs: report }, null, 2)}\n`)
+  return { stats: result.stats, jobs: report }
+}
+
+async function main(): Promise<void> {
+  const ids = parseIds(process.argv.slice(2))
+  const userId = parseUserId(process.argv.slice(2))
+  const runId = randomUUID()
+  const timestamp = new Date().toISOString()
+  const store = await createSupabaseDiscoveryStoreFromEnv()
+  const profile = await store.getActiveSearchProfile(userId)
+  const { stats, jobs: report } = await processJobEvidence({ store, profile, userId, ids })
+  const artifactPath = await writeEvidenceBatchArtifact({ runId, userId, searchProfileId: profile.id, jobIds: ids, timestamp, stage: "liveness_and_jd_hydration", result: { stats, jobs: report } })
+  process.stdout.write(`${JSON.stringify({ runId, artifactPath, timestamp, stage: "liveness_and_jd_hydration", jobIds: ids, stats, jobs: report }, null, 2)}
+`)
 }
 
 if (import.meta.main) main().catch((error) => {

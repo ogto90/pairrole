@@ -73,3 +73,34 @@ def test_cloud_database_source_requires_explicit_private_service(monkeypatch):
     monkeypatch.setenv("PAIRROLE_SOURCE_DATABASE_SERVICE", "source host=unexpected")
     with pytest.raises(ValueError):
         source_connection()
+
+
+def test_stale_listing_revalidation_runs_sweep_for_the_owner(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(worker, "STATE", tmp_path)
+    monkeypatch.setattr(worker.shutil, "which", lambda name, path=None: "/opt/bun")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout='{"checked": 3}\n', stderr="")
+
+    monkeypatch.setattr(worker.subprocess, "run", run)
+    assert worker.revalidate_stale_listings({"PATH": "/x", "PAIRROLE_USER_ID": "owner-1"}) is True
+    assert calls == [["/opt/bun", "run", "tools/revalidate_stale_listings.ts", "--user-id", "owner-1"]]
+    assert '"checked": 3' in (tmp_path / "revalidation.log").read_text()
+
+
+def test_stale_listing_revalidation_failure_does_not_raise(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(worker, "STATE", tmp_path)
+    monkeypatch.setattr(worker.shutil, "which", lambda name, path=None: "/opt/bun")
+
+    def run(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, 1800)
+
+    monkeypatch.setattr(worker.subprocess, "run", run)
+    assert worker.revalidate_stale_listings({"PATH": "/x", "PAIRROLE_USER_ID": "owner-1"}) is False
+    assert "failed" in (tmp_path / "revalidation.log").read_text()
