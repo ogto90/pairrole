@@ -6,6 +6,7 @@ import argparse
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -27,6 +28,33 @@ def job_environment() -> dict[str, str]:
     env["PAIRROLE_TRACING_ENABLED"] = "false"
     env["PAIRROLE_JD_ENRICHMENT_MAX_ATTEMPTS"] = "150"
     return env
+
+
+def revalidate_stale_listings(env: dict[str, str]) -> bool:
+    """Re-check queued listings discovery no longer sees, so dead ones get expired.
+
+    Best effort: a failure is logged and must not block the summary rebuild.
+    """
+    bun = shutil.which("bun", path=env.get("PATH"))
+    log_path = STATE / "revalidation.log"
+    with log_path.open("a", encoding="utf-8") as log:
+        if bun is None:
+            log.write("Stale-listing revalidation skipped: bun not found.\n")
+            return False
+        try:
+            completed = subprocess.run(
+                [bun, "run", "tools/revalidate_stale_listings.ts", "--user-id", env["PAIRROLE_USER_ID"]],
+                cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=1800,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            log.write(f"Stale-listing revalidation failed: {exc}\n")
+            return False
+        # stdout is the JSON summary; stderr holds per-request telemetry and errors.
+        log.write(completed.stdout)
+        if completed.returncode != 0:
+            log.write(f"Stale-listing revalidation exited {completed.returncode}: {completed.stderr[-2000:]}\n")
+            return False
+        return True
 
 
 def main():
@@ -52,6 +80,7 @@ def main():
             subprocess.run([sys.executable, str(ROOT / "scripts/run_dashboard_discovery.py"),
                 "--status-file", str(status), "--log-file", str(STATE / "discovery.log"),
                 "--user-id", env["PAIRROLE_USER_ID"]], cwd=ROOT, env=env, check=True, timeout=7200)
+            revalidate_stale_listings(env)
         command = [sys.executable, str(ROOT / "scripts/build_dashboard_summaries.py"),
             "--supabase-url", LOCAL_URL, "--expected-url", LOCAL_URL,
             "--user-id", env["PAIRROLE_USER_ID"], "--retries", "3", "--require-complete"]
