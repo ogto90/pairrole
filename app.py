@@ -102,6 +102,12 @@ def main() -> None:
         if st.query_params.get("view") == "cv_diff":
             render_cv_diff(client, user_id)
             return
+        if st.query_params.get("view") == "company":
+            from ui.company_view import render_company_page
+
+            _app_styles()
+            render_company_page(client, user_id)
+            return
         pending_page = st.session_state.pop("_pending_app_page", None)
         if pending_page in {"Jobs", "Applications", "Settings"}:
             st.session_state["app_page"] = pending_page

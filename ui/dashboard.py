@@ -343,6 +343,19 @@ def _post_it_styles() -> None:
             font-weight: 600;
             margin-bottom: 0.4rem;
         }
+        div[class*="st-key-company-link-"] button {
+            min-height: 0;
+            padding: 0;
+        }
+        div[class*="st-key-company-link-"] button p {
+            color: #e1e5ed;
+            font-size: 0.95rem;
+            font-weight: 600;
+        }
+        div[class*="st-key-company-link-"] button:hover p {
+            color: #a29bfe;
+            text-decoration: underline;
+        }
         div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stMarkdownContainer"] {
             font-size: 0.91rem;
             line-height: 1.55;
@@ -2686,12 +2699,16 @@ def _render_metadata_field_content(
     with st.container(horizontal=True, vertical_alignment="center", gap="small"):
         if field == "title":
             st.subheader(current_value, width="content")
-        else:
-            st.markdown(
-                f"<div class='job-company'>{escape(current_value)}</div>",
-                unsafe_allow_html=True,
-                width="content",
-            )
+        elif st.button(
+            re.sub(r"([\\`*_\[\]<>#|~])", r"\\\1", current_value),
+            key=f"company-link-{job.id}",
+            help="Show every listing for this company",
+            type="tertiary",
+            width="content",
+        ):
+            from .company_view import open_company_page
+
+            open_company_page(current_value)
         if st.button(
             ":material/edit:", key=f"edit-metadata-{job.id}-{field}",
             help=f"Edit {field}", disabled=disabled, type="tertiary",
