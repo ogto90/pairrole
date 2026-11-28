@@ -343,14 +343,54 @@ def _post_it_styles() -> None:
             font-weight: 600;
             margin-bottom: 0.4rem;
         }
+        /* Card title/company row: the text takes all the space left of the
+           edit/reset icons and wraps between words; icons keep their size and
+           stay on the right. */
+        div[class*="st-key-metadata-row-"] > div {
+            flex: 0 0 auto;
+        }
+        div[class*="st-key-metadata-row-"] > div:first-child {
+            flex: 1 1 0;
+            min-width: 0;
+            width: auto !important;
+        }
+        /* Streamlit's word-break: break-word splits words at any letter
+           ("Securit/y", "Hit/achi"); break inside a word only if it can't fit. */
+        div[class*="st-key-metadata-row-"] h3,
+        div[class*="st-key-metadata-row-"] p {
+            word-break: normal !important;
+            overflow-wrap: break-word !important;
+            hyphens: auto;
+        }
+        /* In narrow card columns, full-size titles can't fit long words. */
+        @media (max-width: 1300px) {
+            div[class*="st-key-metadata-row-"] h3 {
+                font-size: 1.3rem;
+            }
+        }
+        /* Tertiary buttons are fixed at 1.8rem for the icon buttons (see
+           ".stButton [data-testid=stBaseButton-tertiary]"); size the company
+           name to its text instead, wrapping within the space left. */
+        div[class*="st-key-company-link-"] div,
+        div[class*="st-key-company-link-"] span,
+        div[class*="st-key-company-link-"] .stButton [data-testid="stBaseButton-tertiary"] {
+            width: max-content !important;
+            max-width: 100% !important;
+        }
         div[class*="st-key-company-link-"] button {
             min-height: 0;
             padding: 0;
+            text-align: left;
+            justify-content: flex-start;
         }
+        div[class*="st-key-company-link-"] button div,
         div[class*="st-key-company-link-"] button p {
             color: #e1e5ed;
             font-size: 0.95rem;
             font-weight: 600;
+            white-space: normal;
+            overflow: visible;
+            text-overflow: clip;
         }
         div[class*="st-key-company-link-"] button:hover p {
             color: #a29bfe;
@@ -2224,7 +2264,6 @@ def _render_job(
                     f"<div class='fit-badge'><span class='fit-badge-label'>OLD RATING</span><span class='fit-badge-score'>{job.historical_fit_score}</span></div>",
                     unsafe_allow_html=True,
                 )
-                st.caption("This rating is from an older profile. Add the full job description, then rate it with your current profile.")
             elif job.rating_failed:
                 st.markdown("<div class='fit-badge fit-badge-muted'>RATING FAILED</div>", unsafe_allow_html=True)
             elif job.jd_required:
@@ -2241,6 +2280,10 @@ def _render_job(
                 st.markdown(f"<div class='fit-badge fit-badge-muted'>{escape(badge_text)}</div>", unsafe_allow_html=True)
             else:
                 st.markdown("<div class='fit-badge fit-badge-muted'>NOT ACTIONABLE</div>", unsafe_allow_html=True)
+        if job.fit_score is None and job.historical_fit_score is not None:
+            # Full width: in the narrow badge column it ran a word per line and
+            # squeezed the title and company.
+            st.caption("This rating is from an older profile. Add the full job description, then rate it with your current profile.")
 
         metadata: list[str] = []
         place = " · ".join(value for value in (job.location, job.remote_scope) if value)
@@ -2696,7 +2739,11 @@ def _render_metadata_field_content(
                 st.rerun(scope="fragment")
         return
 
-    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+    # No wrapping: the edit/reset icons stay right of the text, which wraps itself.
+    with st.container(
+        horizontal=True, vertical_alignment="center", gap="small", wrap=False,
+        key=f"metadata-row-{job.id}-{field}",
+    ):
         if field == "title":
             st.subheader(current_value, width="content")
         elif st.button(
