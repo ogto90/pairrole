@@ -59,8 +59,10 @@ def page_data(key: tuple, revision: Any, loader: Callable, *args, **kwargs):
     future = entry["future"]
     if not future.done():
         return PENDING
-    if future.exception() is not None:
-        st.error("This page's data could not be loaded. Please retry.")
+    if (error := future.exception()) is not None:
+        from ui.errors import user_facing_error
+
+        st.error(f"This page's data could not be loaded. {user_facing_error(error)}")
         if st.button("Retry loading", key=f"retry-page-{key}"):
             entries.pop(key, None)
             st.rerun()

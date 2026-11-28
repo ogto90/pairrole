@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, is_dataclass, replace
 from html import escape
+from functools import partial
 import hashlib
 import json
 import logging
@@ -1254,7 +1255,8 @@ def _mark_applied_and_open_applications(
     except (PersistenceError, ValueError) as exc:
         st.session_state["application_action_error"] = str(exc)
         return
-    st.session_state["app_page"] = "Applications"
+    # app.py applies this before drawing the page selector on the next full run.
+    st.session_state["_pending_app_page"] = "Applications"
     st.session_state["application_stage_filter"] = "Active"
 
 
@@ -1316,6 +1318,7 @@ def start_bulk_archive(client: SupabaseRestClient, *, user_id: str, jobs: list[D
         "future": future,
         "job_ids": job_ids,
         "previous_statuses": {job.id: job.review_status for job in archiveable},
+        "labels": {job.id: f"{job.company} — {job.title}" for job in archiveable},
     }
     for job in archiveable:
         _record_dashboard_lifecycle_override(user_id, job.id, review_status="archived")
@@ -1332,7 +1335,12 @@ def _collect_bulk_archive_result(user_id: str, task: dict[str, Any]) -> dict[str
         _record_dashboard_lifecycle_override(
             user_id, job_id, review_status=task["previous_statuses"][job_id]
         )
-    return {"archived": len(archived), "failed": failed, "job_ids": task["job_ids"]}
+    labels = task.get("labels", {})
+    return {
+        "archived": len(archived),
+        "failed": [(labels.get(job_id, f"Listing {job_id}"), reason) for job_id, reason in failed],
+        "job_ids": task["job_ids"],
+    }
 
 
 def _finish_bulk_archive_ui() -> bool:
@@ -1342,6 +1350,15 @@ def _finish_bulk_archive_ui() -> bool:
     st.session_state["bulk_archive_flash"] = result
     st.session_state.pop("bulk_archive_result", None)
     return True
+
+
+def _reload_app() -> None:
+    """Re-run the whole app after a change that moves listings between views.
+
+    The paged dashboard is fetched outside the dashboard fragments, so a
+    fragment-only rerun would redraw the stale page; a full run re-reads it.
+    """
+    st.rerun(scope="app")
 
 
 @st.fragment(run_every="1s")
@@ -1354,7 +1371,9 @@ def _poll_bulk_archive_task(user_id: str) -> None:
         result = _collect_bulk_archive_result(user_id, task)
         st.session_state["bulk_archive_result"] = result
         st.session_state.pop("bulk_archive_task", None)
-        st.toast(f"Archive done · {result['archived']} moved, {len(result['failed'])} failed. Click Update view beside Rate selected.")
+        # The flash reports the result after the reload refills the page.
+        _finish_bulk_archive_ui()
+        _reload_app()
 
 
 def rate_jobs(
@@ -1467,25 +1486,26 @@ def start_bulk_rating(
         candidate_profile_id=candidate_profile_id,
         failed_fingerprints=dict(failed_fingerprints),
     )
-    st.session_state["bulk_rating_task"] = {"future": future, "job_ids": job_ids}
+    st.session_state["bulk_rating_task"] = {
+        "future": future, "job_ids": job_ids,
+        "labels": {job.id: (job.company, job.title) for job in eligible},
+    }
     for job_id in job_ids:
         st.session_state.pop(f"archive-select-{job_id}", None)
     return len(job_ids)
 
 
 @st.fragment(run_every="1s")
-def _poll_bulk_rating_task() -> None:
+def _poll_bulk_rating_task(user_id: str) -> None:
     task = st.session_state.get("bulk_rating_task")
     if task is None:
         return
     future: Future = task["future"]
     if not future.done():
         return
-    result = _collect_bulk_rating_result(task)
-    result["job_ids"] = task["job_ids"]
-    st.session_state["bulk_rating_result"] = result
-    st.session_state.pop("bulk_rating_task", None)
-    st.toast(f"Rating done · {len(result['completed_ids'])} rated, {len(result['failed'])} failed. Click Update view beside Rate selected.")
+    # Applies the results, unlocks the cards and sets the flash shown after reload.
+    _apply_bulk_rating_result(user_id)
+    _reload_app()
 
 
 def _collect_bulk_rating_result(task: dict[str, Any]) -> dict[str, Any]:
@@ -1495,19 +1515,27 @@ def _collect_bulk_rating_result(task: dict[str, Any]) -> dict[str, Any]:
         return {
             "completed_ids": [],
             "fit_results": {},
-            "failed": [(job_id, "", "", "Background rating failed unexpectedly.") for job_id in task["job_ids"]],
+            "failed": [
+                (job_id, *task.get("labels", {}).get(job_id, ("Listing", str(job_id))),
+                 "Background rating failed unexpectedly.")
+                for job_id in task["job_ids"]
+            ],
             "cache_hits": 0,
             "failed_fingerprints": {},
         }
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
 def _render_bulk_rating_status(user_id: str) -> None:
     result = st.session_state.get("bulk_rating_result")
     task = st.session_state.get("bulk_rating_task")
     if result is not None:
-        st.caption(f"Ratings complete · {len(result['completed_ids'])} rated · {len(result['failed'])} failed. Click Update view beside Rate selected.")
+        st.caption(f"Ratings complete · {len(result['completed_ids'])} rated · {len(result['failed'])} failed.")
     elif task:
-        st.caption(f"Rating {len(task['job_ids'])} selected listing(s)…")
+        st.caption(f"Rating {_plural(len(task['job_ids']), 'selected listing')}…")
 
 
 def _apply_bulk_rating_result(user_id: str) -> bool:
@@ -1865,7 +1893,9 @@ def _render_manual_verification_control(
             return
         st.session_state["manual_verification_job_id"] = job.id
 
-    with st.form(f"manual-verification-form-{job.id}"):
+    # Plain widgets, not st.form: the reason fields depend on the outcome chosen,
+    # and form widgets don't rerun until submit, so they would never show.
+    with st.container(border=True, key=f"manual-verification-form-{job.id}"):
         open_label = "I confirmed this exact listing is open"
         closed_label = "I confirmed it is closed"
         unsuitable_label = "It is open, but it does not fit my preferences"
@@ -1886,8 +1916,9 @@ def _render_manual_verification_control(
                     "Role does not fit my search",
                     "Other",
                 ],
-                key=f"manual-verification-reason-{job.id}",
+                key=f"manual-verification-reason-unsuitable-{job.id}",
             )
+            st.caption("Saving moves this listing to Archive.")
             if reason == "Other":
                 detail = st.text_input("Add a short reason", key=f"manual-verification-detail-{job.id}")
                 reason = f"Other: {detail.strip()}" if detail.strip() else "Other"
@@ -1897,13 +1928,22 @@ def _render_manual_verification_control(
                 if outcome_label == closed_label
                 else ["The page is blocked or inaccessible", "The link is broken", "Only a generic careers page is available", "I could not determine its status", "Other"]
             )
-            reason_choice = st.selectbox("Why?", reason_choices, key=f"manual-verification-reason-{job.id}")
+            reason_kind = "closed" if outcome_label == closed_label else "unable"
+            reason_choice = st.selectbox(
+                "Why?", reason_choices, key=f"manual-verification-reason-{reason_kind}-{job.id}"
+            )
             reason_detail = st.text_input(
                 "Add details" if reason_choice == "Other" else "Optional details",
                 key=f"manual-verification-detail-{job.id}",
             )
             reason = reason_choice + (f": {reason_detail.strip()}" if reason_detail.strip() else "")
-        submitted = st.form_submit_button("Save verification", disabled=disabled)
+        save_column, cancel_column = st.columns(2)
+        with save_column:
+            submitted = st.button("Save verification", key=f"manual-verification-save-{job.id}", disabled=disabled)
+        with cancel_column:
+            if st.button("Cancel", key=f"manual-verification-cancel-{job.id}", disabled=disabled):
+                st.session_state.pop("manual_verification_job_id", None)
+                st.rerun(scope="fragment")
         if submitted:
             if "Other" in (reason or "") and ":" not in (reason or ""):
                 st.error("Add details for the Other reason.")
@@ -1944,7 +1984,7 @@ def _render_manual_verification_control(
                     )
                     _refresh_listing_summary_after_action(client, user_id=user_id, job_id=job.id)
                     st.session_state.pop("manual_verification_job_id", None)
-                    st.rerun(scope="fragment")
+                    _reload_app()
 
 
 def _job_operation_busy(job_id: int) -> bool:
@@ -1952,7 +1992,7 @@ def _job_operation_busy(job_id: int) -> bool:
         return True
     if st.session_state.get("busy_job_id") == job_id or st.session_state.get("tailored_cv_busy_job_id") == job_id:
         return True
-    for key in ("bulk_rating_task", "bulk_rating_result", "bulk_archive_task", "bulk_archive_result"):
+    for key in ("bulk_rating_task", "bulk_rating_result", "bulk_archive_task", "bulk_archive_result", "pending_retry_task"):
         operation = st.session_state.get(key)
         if operation and job_id in {int(value) for value in operation.get("job_ids", [])}:
             return True
@@ -2455,7 +2495,7 @@ def _render_lifecycle_actions(
             except (PersistenceError, ValueError) as exc:
                 st.error(str(exc))
             else:
-                st.rerun(scope="fragment")
+                _reload_app()
         return
 
     if state in {"applied", "interview", "offer"}:
@@ -2477,8 +2517,8 @@ def _render_lifecycle_actions(
                     except (PersistenceError, ValueError) as exc:
                         st.error(str(exc))
                     else:
-                        st.rerun(scope="fragment")
-        if can_archive_state(state):
+                        _reload_app()
+        if allow_archive and can_archive_state(state):
             with st.container(key=f"archive-action-{job.id}"):
                 archive_clicked = st.button("Archive", key=f"archive-{job.id}", disabled=disabled)
             if archive_clicked:
@@ -2487,7 +2527,7 @@ def _render_lifecycle_actions(
                 except (PersistenceError, ValueError) as exc:
                     st.error(str(exc))
                 else:
-                    st.rerun(scope="fragment")
+                    _reload_app()
         return
 
     if job.rating_failed and can_rerate_job(job):
@@ -2525,29 +2565,42 @@ def _render_lifecycle_actions(
         can_apply = can_apply_job(job)
         if can_apply:
             with columns[0]:
-                st.button(
+                if st.button(
                     "Mark applied",
                     key=f"applied-{job.id}",
                     disabled=disabled or application_action_blocked,
-                    on_click=_mark_applied_and_open_applications,
-                    args=(client,),
-                    kwargs={"user_id": user_id, "job_id": job.id, "cv_version_id": cv_version_id, "job": job},
-                )
+                ):
+                    _mark_applied_and_open_applications(
+                        client, user_id=user_id, job_id=job.id, cv_version_id=cv_version_id, job=job,
+                    )
+                    if "application_action_error" in st.session_state:
+                        st.rerun(scope="fragment")
+                    _reload_app()
         elif job.fit_score is None:
             st.caption("To continue: add the full job description, rate it with your current profile, then generate a tailored CV.")
         else:
             st.caption("Generate a usable tailored CV before marking this listing as applied.")
     if allow_archive and can_archive_state(state):
         with columns[1]:
-            with st.container(key=f"archive-action-{job.id}"):
-                archive_clicked = st.button("Archive", key=f"archive-{job.id}", disabled=disabled)
+            if job.tailored_artifact_available:
+                # Archiving an unapplied listing deletes its tailored CV, so confirm first.
+                with st.popover("Archive", use_container_width=True, disabled=disabled):
+                    st.caption(
+                        "Archiving permanently deletes this listing's tailored CV. "
+                        "Restoring the listing later won't bring it back."
+                    )
+                    with st.container(key=f"archive-action-{job.id}"):
+                        archive_clicked = st.button("Archive and delete CV", key=f"archive-{job.id}", disabled=disabled)
+            else:
+                with st.container(key=f"archive-action-{job.id}"):
+                    archive_clicked = st.button("Archive", key=f"archive-{job.id}", disabled=disabled)
             if archive_clicked:
                 try:
                     archive_job(client, user_id=user_id, job_id=job.id, has_current_fit=job.fit_score is not None)
                 except (PersistenceError, ValueError) as exc:
                     st.error(str(exc))
                 else:
-                    st.rerun()
+                    _reload_app()
 
 
 def _render_metadata_field(
@@ -2765,7 +2818,7 @@ def _save_and_rate(job, pasted, client, user_id, cv_version_id, profile_id, fail
         st.session_state.pop("manual_employment_type_decision", None)
         _refresh_listing_summary_after_action(client, user_id=user_id, job_id=job.id)
         st.session_state["manual_jd_review_flash"] = str(exc)
-        st.rerun(scope="fragment")
+        _reload_app()
     except ManualJDOperationError as exc:
         st.session_state.pop("busy_job_id", None)
         if exc.jd_saved:
@@ -2792,7 +2845,7 @@ def _save_and_rate(job, pasted, client, user_id, cv_version_id, profile_id, fail
                 f"The job description was saved, but Fit could not be calculated: {exc} "
                 "You can retry rating from this card."
             )
-            st.rerun(scope="fragment")
+            _reload_app()
         st.error(str(exc))
         return
     except PersistenceError as exc:
@@ -2806,7 +2859,7 @@ def _save_and_rate(job, pasted, client, user_id, cv_version_id, profile_id, fail
         st.session_state.pop("manual_jd_job_id", None)
         st.session_state["employment_type_decision_flash"] = "Listing declined. No JD or Fit assessment was saved."
         _refresh_listing_summary_after_action(client, user_id=user_id, job_id=job.id)
-        st.rerun(scope="fragment")
+        _reload_app()
     failed_fingerprints.pop(job.id, None)
     st.session_state["fit_failed_fingerprints"] = {str(key): value for key, value in failed_fingerprints.items()}
     st.session_state.pop("manual_jd_job_id", None)
@@ -2829,7 +2882,7 @@ def _save_and_rate(job, pasted, client, user_id, cv_version_id, profile_id, fail
         review_status="rated",
     )
     _refresh_listing_summary_after_action(client, user_id=user_id, job_id=job.id)
-    st.rerun(scope="fragment")
+    _reload_app()
 
 
 def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_fingerprints) -> None:
@@ -2874,9 +2927,9 @@ def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_finger
         fit_attempt_failed=False,
         review_status="rated",
     )
-    # Changing Fit changes the card's dashboard group, so refresh the cached
-    # dashboard view; the session override supplies the new score immediately.
-    st.rerun(scope="fragment")
+    _refresh_listing_summary_after_action(client, user_id=user_id, job_id=job.id)
+    # Changing Fit moves the card to another dashboard group, so re-read the page.
+    _reload_app()
 
 
 def _pending_result_summary(result: dict[str, Any]) -> str:
@@ -2907,25 +2960,49 @@ def _pending_result_summary(result: dict[str, Any]) -> str:
 
 
 def _retry_pending_jobs(jobs: list[DashboardJob], *, user_id: str, bulk: bool = False) -> None:
+    """Start a verification/evidence retry in the background; the poller reports it."""
+    if st.session_state.get("pending_retry_task"):
+        st.info("A verification check is already running.")
+        return
     if not jobs or any(not can_retry_pending_evidence(job) for job in jobs):
         st.error("This selection is no longer eligible for a retry. Refresh the dashboard and try again.")
         return
-    st.session_state["busy_job_id"] = "pending-review"
+    job_ids = [job.id for job in jobs]
+    st.session_state["pending_retry_task"] = {
+        "future": _ARCHIVE_EXECUTOR.submit(run_pending_evidence_retry, job_ids, user_id=user_id),
+        "job_ids": job_ids,
+        "bulk": bulk,
+    }
+    st.rerun(scope="fragment")
+
+
+def _collect_pending_retry_task(task: dict[str, Any]) -> None:
     try:
-        with st.spinner(f"Checking {len(jobs)} listing{'s' if len(jobs) != 1 else ''} and refreshing available evidence…"):
-            result = run_pending_evidence_retry([job.id for job in jobs], user_id=user_id)
+        result = task["future"].result()
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         message = str(exc) if isinstance(exc, RuntimeError) else "The verification/evidence workflow could not complete."
-        st.error(f"{message} No Fit evaluation was started.")
+        st.session_state["pending_retry_error"] = f"{message} No Fit evaluation was started."
         return
-    finally:
-        st.session_state.pop("busy_job_id", None)
-    if bulk:
+    except Exception:
+        logging.exception("Pending evidence retry failed unexpectedly")
+        st.session_state["pending_retry_error"] = "The verification/evidence workflow could not complete. No Fit evaluation was started."
+        return
+    if task["bulk"]:
+        # Only successful bulk checks are skipped later, so failures can be retried.
         attempted = {int(value) for value in st.session_state.get("pending_bulk_attempted_ids", []) if str(value).isdigit()}
-        attempted.update(job.id for job in jobs)
+        attempted.update(task["job_ids"])
         st.session_state["pending_bulk_attempted_ids"] = sorted(attempted)
     st.session_state["pending_retry_flash"] = _pending_result_summary(result)
-    st.rerun()
+
+
+@st.fragment(run_every="1s")
+def _poll_pending_retry_task() -> None:
+    task = st.session_state.get("pending_retry_task")
+    if not task or not task["future"].done():
+        return
+    st.session_state.pop("pending_retry_task", None)
+    _collect_pending_retry_task(task)
+    _reload_app()
 
 
 def _render_pending_bulk_actions(jobs: list[DashboardJob], *, user_id: str) -> None:
@@ -2937,7 +3014,8 @@ def _render_pending_bulk_actions(jobs: list[DashboardJob], *, user_id: str) -> N
             st.info(f"All {skipped} retryable visible jobs have already been checked in this session.")
         return
     st.markdown("#### Resolve visible jobs")
-    st.caption(f"Retries use the existing liveness and JD-evidence pipeline. Maximum 25 per action; no AI Fit runs. {skipped} already checked this session.")
+    already = f" {skipped} already checked this session." if skipped else ""
+    st.caption(f"Retries use the existing liveness and JD-evidence pipeline. Maximum 25 per action; no AI Fit runs.{already}")
     columns = st.columns(2)
     for column, label, cohort in (
         (columns[0], "Retry verification", verification),
@@ -2949,7 +3027,8 @@ def _render_pending_bulk_actions(jobs: list[DashboardJob], *, user_id: str) -> N
         scope = f"{len(selected)} of {len(cohort)} visible" if len(cohort) > len(selected) else f"{len(selected)} visible"
         with column:
             st.caption(scope)
-            if st.button(f"{label} ({len(selected)})", key=f"bulk-{label}", disabled=bool(st.session_state.get("busy_job_id"))):
+            busy = bool(st.session_state.get("busy_job_id") or st.session_state.get("pending_retry_task"))
+            if st.button(f"{label} ({len(selected)})", key=f"bulk-{label}", disabled=busy):
                 _retry_pending_jobs(selected, user_id=user_id, bulk=True)
 
 
@@ -2960,6 +3039,7 @@ def _render_bulk_actions(
     user_id: str,
     cv_version_id: int,
     active_profile_id: int | None,
+    server_paged: bool = False,
 ) -> None:
     selected = [
         job.id for job in jobs
@@ -2999,6 +3079,12 @@ def _render_bulk_actions(
                 st.toast("The archive batch is still running.")
                 return
         batch_updated = _finish_bulk_archive_ui() or batch_updated
+        if server_paged:
+            # The paged view is read fresh on every full run; reload it.
+            invalidate_supabase_read_cache()
+            st.session_state.pop("dashboard_pending_refresh_count", None)
+            st.session_state.get("dashboard_background_checks", {}).get((client.base_url, user_id), {}).pop("error", None)
+            _reload_app()
         try:
             with st.spinner("Checking for changed listings…", show_time=False):
                 updated_count = sync_dashboard_context(client, user_id)
@@ -3013,6 +3099,26 @@ def _render_bulk_actions(
             if not batch_updated:
                 st.toast("Everything is up to date.")
         st.rerun(scope="fragment")
+    if confirm_ids := st.session_state.get("bulk_archive_confirm_ids"):
+        cv_count = sum(job.tailored_artifact_available for job in jobs if job.id in confirm_ids)
+        st.warning(
+            f"{cv_count} of the {len(confirm_ids)} selected listing{'s' if len(confirm_ids) != 1 else ''} "
+            f"{'has a tailored CV' if cv_count == 1 else 'have tailored CVs'}. Archiving permanently deletes "
+            f"{'it' if cv_count == 1 else 'them'}; restoring the listings later won't bring "
+            f"{'it' if cv_count == 1 else 'them'} back."
+        )
+        confirm_column, cancel_column = st.columns(2)
+        with confirm_column:
+            confirmed = st.button("Archive and delete CVs", key="archive-selected-confirm", type="primary")
+        with cancel_column:
+            cancelled = st.button("Cancel", key="archive-selected-cancel")
+        if confirmed:
+            st.session_state.pop("bulk_archive_confirm_ids", None)
+            start_bulk_archive(client, user_id=user_id, jobs=[job for job in jobs if job.id in confirm_ids])
+            st.rerun(scope="fragment")
+        if cancelled:
+            st.session_state.pop("bulk_archive_confirm_ids", None)
+            st.rerun(scope="fragment")
     if not archive_clicked and not rate_clicked:
         return
     if not selected:
@@ -3025,6 +3131,10 @@ def _render_bulk_actions(
         if not archiveable_jobs:
             st.info("None of the selected listings can be archived from their current state.")
             return
+        if any(job.tailored_artifact_available for job in archiveable_jobs):
+            # Archiving deletes tailored CVs of unapplied listings; ask first.
+            st.session_state["bulk_archive_confirm_ids"] = [job.id for job in archiveable_jobs]
+            st.rerun(scope="fragment")
         start_bulk_archive(client, user_id=user_id, jobs=archiveable_jobs)
         st.rerun(scope="fragment")
     else:
@@ -3163,14 +3273,16 @@ def _render_cv_actions(job, client, user_id, cv_version_id, profile_id, storage_
     busy = _job_operation_busy(job.id)
     if job.tailored_pdf_path:
         try:
-            # Retain bytes for this immutable path, avoiding Storage reads on polls.
-            pdfs = st.session_state.setdefault("tailored_cv_downloads", {})
-            pdf_key = (user_id, job.tailored_cv_bucket or storage_bucket, job.tailored_pdf_path)
-            if pdf_key not in pdfs:
-                pdfs[pdf_key] = _download_tailored_pdf_cached(client, pdf_key[1], pdf_key[2], user_id)
+            pdf_bucket, pdf_path = job.tailored_cv_bucket or storage_bucket, job.tailored_pdf_path
+            if not pdf_path.startswith(f"{user_id}/tailored/"):
+                raise PersistenceError("The tailored CV path is outside the current user's storage scope.")
             with st.popover("Download CV ▾", help="Download or manage this tailored CV", use_container_width=True, disabled=busy):
+                # A callable defers the Storage read until the user clicks, so
+                # rendering a page of cards doesn't download every PDF first.
                 st.download_button(
-                    "Download CV", data=pdfs[pdf_key], mime="application/pdf",
+                    "Download CV",
+                    data=partial(_download_tailored_pdf_cached, client, pdf_bucket, pdf_path, user_id),
+                    mime="application/pdf",
                     file_name=job_pdf_filename(job.company, job.title),
                     key=f"download-cv-{job.id}-{job.tailored_cv_id}", disabled=busy,
                     use_container_width=True, on_click="ignore",
@@ -3298,9 +3410,9 @@ def _render_gap_analytics(
     analytics = calculate_gap_analytics(gap_jobs, mappings)
     if flash := st.session_state.pop("gap_analysis_flash", None):
         st.success(
-            f"Analyzed {flash['analyzed']} new gap(s) and prepared {flash['plans']} improvement plan(s)."
+            f"Analyzed {_plural(flash['analyzed'], 'new gap')} and prepared {_plural(flash['plans'], 'improvement plan')}."
             if flash.get("plans") is not None
-            else (f"Analyzed {flash['analyzed']} new gap(s)." if flash["analyzed"] else "Gap analysis is up to date.")
+            else (f"Analyzed {_plural(flash['analyzed'], 'new gap')}." if flash["analyzed"] else "Gap analysis is up to date.")
         )
     if st.button("Analyze gaps", key="analyze-existing-gaps"):
         current_profiles = [profile for profile in profiles if profile.is_current]
@@ -3420,8 +3532,9 @@ def render_dashboard(
     storage_bucket: str,
     page_info=None,
 ) -> None:
-    _poll_bulk_rating_task()
+    _poll_bulk_rating_task(user_id)
     _poll_bulk_archive_task(user_id)
+    _poll_pending_retry_task()
     if page_info is not None and page_info.pending_count:
         _ensure_dashboard_summary_refresh(client, user_id=user_id)
     _render_dashboard_change_notice(client, user_id=user_id)
@@ -3471,14 +3584,25 @@ def _render_dashboard_change_notice(client: SupabaseRestClient, *, user_id: str)
             entry["future"] = _CHANGE_EXECUTOR.submit(_check_dashboard_changes, client, user_id, cursor, context[1], context[3])
         entry["next_check"] = time.monotonic() + 60
     if entry.get("error"):
-        st.warning("Automatic change checks failed. Your current cards are unchanged. Use Update view beside Rate selected to retry.")
+        st.warning("Automatic change checks failed. Your current cards are unchanged.")
+        _reload_listings_button(entry, user_id, key="dashboard-change-error-reload")
     if st.session_state.get("dashboard_jobs_timestamp_unavailable"):
         st.caption("Job-content change checks need the pending timestamp migration. Application and rating checks remain active.")
     count = st.session_state.get("dashboard_pending_refresh_count", 0)
     if not count:
         return
     with st.container(key="dashboard-change-notice"):
-        st.caption(f"{count} listing{'s have' if count != 1 else ' has'} changed since this view was loaded. Click Update view beside Rate selected.")
+        st.caption(f"{count} listing{'s have' if count != 1 else ' has'} changed since this view was loaded.")
+        _reload_listings_button(entry, user_id, key="dashboard-change-reload")
+
+
+def _reload_listings_button(check_entry: dict[str, Any], user_id: str, *, key: str) -> None:
+    """Shown with change notices on every page, not only beside Rate selected."""
+    if st.button("Reload listings", key=key, icon=":material/refresh:"):
+        st.session_state.pop("dashboard_pending_refresh_count", None)
+        check_entry.pop("error", None)
+        refresh_dashboard_data(user_id)
+        _reload_app()
 
 
 def _set_archive_page(page: int) -> None:
@@ -3593,16 +3717,20 @@ def _render_dashboard_body(
         if st.session_state.get("bulk_rating_task") or st.session_state.get("bulk_rating_result"):
             _render_bulk_rating_status(user_id)
         elif task := st.session_state.get("bulk_archive_task"):
-            st.caption(f"Archiving {len(task['job_ids'])} selected listing(s)…")
+            count = len(task["job_ids"])
+            st.caption(f"Archiving {count} selected listing{'s' if count != 1 else ''}…")
+        elif task := st.session_state.get("pending_retry_task"):
+            count = len(task["job_ids"])
+            st.caption(f"Checking {count} listing{'s' if count != 1 else ''} and refreshing evidence in the background…")
         elif result := st.session_state.get("bulk_archive_result"):
-            st.caption(f"Archive complete · {result['archived']} moved · {len(result['failed'])} failed. Click Update view beside Rate selected.")
+            st.caption(f"Archive complete · {result['archived']} moved · {len(result['failed'])} failed.")
         else:
             st.session_state.pop("dashboard_data_refresh_notice", None)
     _post_it_styles()
     if flash := st.session_state.pop("metadata_override_flash", None):
         st.success(flash)
     if active_profile_id is None:
-        st.info("No active CandidateProfile is available. Jobs requiring a JD cannot be rated.")
+        st.info("No candidate profile is available yet, so listings cannot be rated. Upload your CV on the Profile page.")
     if flash := st.session_state.pop("manual_jd_flash", None):
         st.error(flash)
     if flash := st.session_state.pop("manual_jd_review_flash", None):
@@ -3613,14 +3741,20 @@ def _render_dashboard_body(
         st.error(f"Could not update the application: {flash}")
     if flash := st.session_state.pop("pending_retry_flash", None):
         st.success(flash)
+    if flash := st.session_state.pop("pending_retry_error", None):
+        st.error(flash)
     if flash := st.session_state.pop("bulk_archive_flash", None):
         if flash["archived"]:
             st.success(f"{flash['archived']} listing{'s' if flash['archived'] != 1 else ''} moved to Archive.")
-        if flash["failed"]:
-            st.warning(f"{flash['failed']} listing{'s' if flash['failed'] != 1 else ''} could not be archived and remain visible. You can retry them.")
+        if failed := flash["failed"]:
+            st.warning(f"{len(failed)} listing{'s' if len(failed) != 1 else ''} could not be archived and remain visible. You can retry them.")
+            with st.expander("Listings that could not be archived"):
+                for label, reason in failed:
+                    st.caption(f"{label}: {reason}")
     if flash := st.session_state.pop("bulk_rate_flash", None):
         if flash["rated"]:
-            st.success(f"{flash['rated']} listing{'s' if flash['rated'] != 1 else ''} rated. {flash['cache_hits']} reused cached Fit results.")
+            reused = f" {flash['cache_hits']} reused cached Fit results." if flash["cache_hits"] else ""
+            st.success(f"{flash['rated']} listing{'s' if flash['rated'] != 1 else ''} rated.{reused}")
         for company, title, reason in flash["failed"]:
             st.error(f"{company} — {title}: {reason}")
     for (error_user_id, job_id), message in list(st.session_state.get("preference_override_errors", {}).items()):
@@ -3629,8 +3763,8 @@ def _render_dashboard_body(
     if archive_result := st.session_state.get("bulk_archive_result"):
         if archive_result["failed"]:
             with st.expander("Listings that could not be archived"):
-                for job_id, reason in archive_result["failed"]:
-                    st.caption(f"Listing {job_id}: {reason}")
+                for label, reason in archive_result["failed"]:
+                    st.caption(f"{label}: {reason}")
     if st.session_state.get("manual_verification_unavailable"):
         st.info("Manual verification needs the latest Supabase migration before it can be saved.")
     if st.session_state.get("dashboard_section") not in {"Jobs", "Archive"}:
@@ -3675,7 +3809,10 @@ def _render_dashboard_body(
                 from .dashboard_summary import fetch_dashboard_page
                 page_info = fetch_dashboard_page(client, user_id=user_id, filters=requested)
                 jobs = page_info.jobs
-            visible = jobs
+            # The server page predates optimistic updates (e.g. a background bulk
+            # archive), so re-apply them and hide cards that have left this view.
+            jobs = [replace(job, **_dashboard_job_overrides(user_id, job.id, job=job)) for job in jobs]
+            visible = [job for job in jobs if job.review_status != "archived"]
             if page_info.pending_count:
                 st.caption("Updating listings in the background…")
             _render_server_page_navigation(page_info, "dashboard_page")
@@ -3695,6 +3832,7 @@ def _render_dashboard_body(
             user_id=user_id,
             cv_version_id=cv_version_id,
             active_profile_id=active_profile_id,
+            server_paged=page_info is not None,
         )
     elif section == "Archive":
         controls = st.columns([1.1, 2.2])

@@ -52,12 +52,72 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
+# A search normally takes minutes; one still "running" after this long, whose
+# process can't be checked (no recorded pid), is treated as abandoned.
+STALE_RUN_SECONDS = 3 * 60 * 60
+INTERRUPTED_ERROR = (
+    "The search stopped unexpectedly, possibly because the app or computer restarted. "
+    "You can start a new search."
+)
+
+
+def _discovery_process_alive(pid: Any) -> bool | None:
+    """True/False when it can be determined, None when it cannot."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return None
+    proc = Path("/proc") / str(pid)
+    if Path("/proc/self").exists():
+        try:
+            # A reused pid or an unreaped (zombie) child is not our live search.
+            if proc.joinpath("stat").read_text().split(")")[-1].split()[0] == "Z":
+                return False
+            return b"run_dashboard_discovery.py" in proc.joinpath("cmdline").read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        except OSError:
+            return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return None
+    return True
+
+
+def _run_age_seconds(status: dict[str, Any]) -> float | None:
+    try:
+        started = datetime.fromisoformat(str(status.get("started_at")).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - started).total_seconds()
+
+
+def _is_abandoned(status: dict[str, Any]) -> bool:
+    alive = _discovery_process_alive(status.get("pid"))
+    if alive is not None:
+        return not alive
+    age = _run_age_seconds(status)
+    return age is not None and age > STALE_RUN_SECONDS
+
+
 def read_discovery_status(path: Path = STATUS_FILE) -> dict[str, Any] | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         return None
-    return value if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        return None
+    if value.get("status") == "running" and _is_abandoned(value):
+        # Record the failure so the search button unlocks and the user is told.
+        value.update(status="failed", finished_at=_now(), error=INTERRUPTED_ERROR)
+        try:
+            _write_json(path, value)
+        except OSError:
+            pass
+    return value
 
 
 def start_discovery(*, user_id: str, limit: int | None = None) -> dict[str, Any]:
