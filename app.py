@@ -26,7 +26,7 @@ from ui.manual_jd import load_manual_job_context
 from ui.profile import render_profile
 from ui.profile_data import resolve_application_user_id, load_profile_context
 from ui.page_loading import page_data, loading_notice, load_positions, PENDING
-from ui.dashboard_summary import bounded_dashboard_enabled, fetch_dashboard_page
+from ui.dashboard_summary import bounded_dashboard_enabled, fetch_dashboard_page, server_view_for_dashboard_status
 
 
 ROOT = Path(__file__).resolve().parent
@@ -165,12 +165,14 @@ def main() -> None:
             if page == "Jobs" and section == "Jobs":
                 _initialize_dashboard_status()
                 dashboard_status = st.session_state.get("dashboard_status", "Needs attention")
+                # Must match the filters the dashboard body requests, or the body
+                # discards this page and fetches it again.
                 filters = {
-                    "view": "Needs attention" if dashboard_status == "Ready to rate" else dashboard_status,
+                    "view": server_view_for_dashboard_status(dashboard_status),
                     "score_state": "Ready to rate" if dashboard_status == "Ready to rate" else "All",
                     "search": st.session_state.get("dashboard_search", ""),
-                    "archive_category": st.session_state.get("archive_category_filter", "All"),
-                    "work_model": st.session_state.get("dashboard_work_model_filter", "All"),
+                    "archive_category": "All",
+                    "work_model": "All",
                     "page": st.session_state.get("dashboard_page", 1),
                     "failed_fingerprints": dict(st.session_state.get("fit_failed_fingerprints", {})),
                 }
@@ -208,7 +210,8 @@ def main() -> None:
                 filters["page"] = 1
             # Fail closed: when explicitly enabled, RPC errors are shown; there
             # is no silent fallback to loading all historical rows.
-            page_info = fetch_dashboard_page(client, user_id=user_id, filters=filters)
+            with st.spinner("Loading listings…", show_time=False):
+                page_info = fetch_dashboard_page(client, user_id=user_id, filters=filters)
             jobs = page_info.jobs
             active_profile_id = page_info.active_profile_id
             cv_version_id = page_info.cv_version_id
@@ -238,7 +241,11 @@ def main() -> None:
         if "PAIRROLE_USER_ID" in str(exc):
             st.error(str(exc))
             st.stop()
-        st.error("The Jobs dashboard could not load its server-side data.")
+        from ui.errors import user_facing_error
+
+        st.error(f"The Jobs dashboard could not load its server-side data. {user_facing_error(exc)}")
+        if st.button("Retry", key="retry-dashboard-load", icon=":material/refresh:"):
+            st.rerun()
         st.stop()
     _app_styles()
     if page == "Jobs":
@@ -268,9 +275,10 @@ def _render_added_job_result(user_id: str, result: dict) -> None:
 
         refresh_dashboard_data(user_id)
         st.session_state["_pending_app_page"] = "Jobs"
-        st.session_state["dashboard_status"] = "All"
+        # A just-rated job lives under Rated in the Jobs section.
+        st.session_state["dashboard_section"] = "Jobs"
+        st.session_state["dashboard_status"] = "Rated"
         st.session_state["dashboard_status_initialized"] = True
-        st.session_state["dashboard_fit_state"] = "All"
         st.session_state["dashboard_search"] = f"{result['company']} {result['title']}"
         st.session_state.pop("manual_job_added_result", None)
         st.rerun()
@@ -290,20 +298,20 @@ def render_add_job(client: SupabaseRestClient, *, user_id: str, cv_version_id: i
     st.title("Add a job manually")
     st.caption("Paste a job description and it will be added to your job board and rated against your current profile.")
     if active_profile_id is None:
-        st.info("No active CandidateProfile is available for rating.")
+        st.info("No candidate profile is available for rating yet. Upload your CV on the Profile page first.")
     with st.form("add-manual-job"):
         jd = st.text_area("Job description *", height=360, placeholder="Paste the complete job description here…", key="manual_job_jd")
         title = st.text_input("Job title *", key="manual_job_title")
         company = st.text_input("Company *", key="manual_job_company")
         listing_url = st.text_input("Listing URL *", placeholder="https://...", key="manual_job_listing_url")
         submitted = st.form_submit_button("Add & Rate", type="primary", disabled=active_profile_id is None)
-        dismissed = st.form_submit_button("Dismiss", on_click=_clear_manual_job_form)
+        dismissed = st.form_submit_button("Clear form", on_click=_clear_manual_job_form)
     if dismissed:
         return
     if not submitted:
         return
     if active_profile_id is None:
-        st.error("No active CandidateProfile is available for rating.")
+        st.error("No candidate profile is available for rating yet. Upload your CV on the Profile page first.")
         return
     missing_fields = [
         label for label, value in (
@@ -332,7 +340,9 @@ def render_add_job(client: SupabaseRestClient, *, user_id: str, cv_version_id: i
         st.error(str(exc))
         return
     except Exception as exc:
-        st.error(str(exc))
+        from ui.errors import user_facing_error
+
+        st.error(user_facing_error(exc))
         return
     score = result["rating"].get("fit_score")
     st.session_state["manual_job_added_result"] = {

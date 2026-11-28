@@ -9,43 +9,48 @@ from .dashboard_data import DashboardJob
 from .discovery_runner import format_elapsed, read_discovery_status, start_discovery
 
 
-def _navigate_to_dashboard(status: str, fit_state: str, reason: str) -> None:
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _format_finished(value: str | None) -> str:
+    try:
+        finished = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return "date unknown"
+    if finished.tzinfo is None:
+        finished = finished.replace(tzinfo=timezone.utc)
+    return finished.astimezone().strftime("%d %b %Y %H:%M")
+
+
+def _navigate_to_dashboard(status: str) -> None:
     st.session_state["app_page"] = "Jobs"
     st.session_state["dashboard_section"] = "Jobs"
     st.session_state["dashboard_status"] = status
     st.session_state["dashboard_status_initialized"] = True
-    st.session_state["dashboard_fit_state"] = fit_state
-    st.session_state["pending_reason_filter"] = reason
 
 
-def _attention_items(jobs: list[DashboardJob]) -> list[tuple[str, int, str, str, str]]:
+def _attention_items(jobs: list[DashboardJob]) -> list[tuple[str, int, str]]:
+    """Count each category and route it to the Jobs filter that shows it.
+
+    Only "Ready to rate" has its own filter; every other category is part of
+    the "Needs attention" queue.
+    """
     pending_categories = sorted({job.pending_category for job in jobs if job.pending_category})
-    items: list[tuple[str, int, str, str, str]] = []
+    items: list[tuple[str, int, str]] = []
 
-    def add(label: str, count: int, status: str, fit_state: str, reason: str = "All unresolved") -> None:
+    def add(label: str, count: int, status: str = "Needs attention") -> None:
         if count:
-            items.append((label, count, status, fit_state, reason))
+            items.append((label, count, status))
 
-    add(
-        "Verification needed",
-        sum(job.pending_category == "Verification needed" for job in jobs),
-        "Pending / unresolved",
-        "All",
-        "Verification needed",
-    )
-    add("JD required", sum(job.jd_required for job in jobs), "Unaddressed", "JD required")
-    add("Ready to rate", sum(job.ready_to_rate for job in jobs), "Unaddressed", "Ready to rate")
-    add("Rating failed", sum(job.rating_failed for job in jobs), "Unaddressed", "Rating failed")
+    add("Verification needed", sum(job.pending_category == "Verification needed" for job in jobs))
+    add("JD required", sum(job.jd_required for job in jobs))
+    add("Ready to rate", sum(job.ready_to_rate for job in jobs), "Ready to rate")
+    add("Rating failed", sum(job.rating_failed for job in jobs))
     for category in pending_categories:
         if category == "Verification needed":
             continue
-        add(
-            category,
-            sum(job.pending_category == category for job in jobs),
-            "Pending / unresolved",
-            "All",
-            category,
-        )
+        add(category, sum(job.pending_category == category for job in jobs))
     return items
 
 
@@ -63,14 +68,14 @@ def _render_attention_summary(jobs: list[DashboardJob] | None) -> None:
         row = items[start : start + 3]
         columns = st.columns(3)
         for index, item in enumerate(row):
-            label, count, status, fit_state, reason = item
+            label, count, status = item
             with columns[index]:
                 st.button(
                     f"{label} · {count}",
                     key=f"attention-{start + index}-{label}",
                     use_container_width=True,
                     on_click=_navigate_to_dashboard,
-                    args=(status, fit_state, reason),
+                    args=(status,),
                 )
 
 
@@ -187,7 +192,8 @@ def render_settings(
             if not isinstance(new_jobs, int) or isinstance(new_jobs, bool):
                 new_jobs = 0
             summary = (
-                f"Search completed: {new_jobs} new position(s) found "
+                f"Last search ({_format_finished(status.get('finished_at'))}) found "
+                f"{_plural(new_jobs, 'new position')} "
                 f"in {format_elapsed(status.get('started_at'), status.get('finished_at'))}."
             )
             source_errors = stats.get("source_errors", 0)
@@ -195,20 +201,25 @@ def render_settings(
                 collisions, rate_limits, other = _discovery_issue_counts(result)
                 issues = []
                 if collisions:
-                    issues.append(f"{collisions} URL identity conflict(s) skipped")
+                    issues.append(f"{_plural(collisions, 'URL identity conflict')} skipped")
                 if rate_limits:
-                    issues.append(f"{rate_limits} source rate-limit error(s)")
+                    issues.append(_plural(rate_limits, "source rate-limit error"))
                 if other:
-                    issues.append(f"{other} other issue(s)")
-                st.warning(f"Search finished with issues. {summary} {' · '.join(issues) or f'{source_errors} source issue(s)'}.")
+                    issues.append(_plural(other, "other issue"))
+                st.warning(f"{summary} Some sources had problems: {', '.join(issues) or _plural(source_errors, 'source issue')}.")
             else:
                 st.success(summary)
             _render_discovery_summary(stats)
-            st.caption("Use Update view beside Rate selected in Job Search to load changed listings.")
-        elif status and status.get("status") == "failed":
+            st.caption("New listings appear on the Jobs page the next time it loads, or click Update view there.")
+        elif (
+            status and status.get("status") == "failed"
+            and status.get("run_id") != st.session_state.get("dismissed_discovery_run_id")
+        ):
             duration = format_elapsed(status.get("started_at"), status.get("finished_at"))
             st.error(f"Search failed after {duration}. {status.get('error') or 'Check the local discovery log.'}")
             if st.button("Dismiss search notice", key="dismiss-discovery-error"):
+                # The status file keeps saying "failed", so remember the dismissal.
+                st.session_state["dismissed_discovery_run_id"] = status.get("run_id")
                 st.rerun(scope="fragment")
 
     discovery_panel()

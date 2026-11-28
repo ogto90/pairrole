@@ -248,6 +248,8 @@ def main() -> int:
     status: dict[str, Any] | None = None
     try:
         status = load_or_initialize_status(args.status_file)
+        # Lets the dashboard tell a live search from one whose process died.
+        status["pid"] = os.getpid()
         write_status(args.status_file, status)
         load_env_file(ROOT / ".env")
         load_env_file(ROOT / ".env.daily-job-report")

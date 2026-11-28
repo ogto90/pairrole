@@ -11,6 +11,7 @@ from matching.cv_parser import parse_candidate_profile
 from matching.domains.cybersecurity import CYBERSECURITY_DOMAIN
 from matching.search_profile import SearchProfile
 from matching.tailored_cv import TailoredCVError, compile_latex
+from .errors import user_facing_error
 from .profile_data import (
     EMPLOYMENT_TYPES, SENIORITY, load_profile_context,
     parse_line_values, save_and_parse_base_cv, save_job_preferences, search_profile_model, validate_latex_upload,
@@ -49,7 +50,10 @@ def candidate_preview_data(profile: CandidateProfile) -> dict[str, object]:
     names = list(dict.fromkeys(_display_capability(item.normalized_name) for item in ordered if int(item.evidence_level) > 0))[:7]
     return {
         "current_role": profile.current_role,
-        "experience": f"{profile.total_professional_experience_years:g} years" if profile.total_professional_experience_years is not None else None,
+        "experience": (
+            f"{years:g} year{'' if years == 1 else 's'}"
+            if (years := profile.total_professional_experience_years) is not None else None
+        ),
         "key_areas": names,
         "certifications": [item.name for item in profile.certifications],
     }
@@ -113,6 +117,9 @@ def _render_preferences(client: SupabaseRestClient, user_id: str, row: dict | No
             excluded_regions = st.text_area("Excluded regions", "\n".join(profile.excluded_regions), height=70)
             excluded_countries = st.text_area("Excluded countries", "\n".join(profile.excluded_countries), height=70)
         submitted = st.form_submit_button("Save job preferences", type="primary")
+    # Shown after the post-save rerun; showing it before the rerun would vanish at once.
+    if flash := st.session_state.pop("profile_preferences_flash", None):
+        st.success(flash)
     if not submitted:
         return
 
@@ -142,7 +149,7 @@ def _render_preferences(client: SupabaseRestClient, user_id: str, row: dict | No
     except (PersistenceError, ValueError) as exc:
         st.error(str(exc))
         return
-    st.success("Preferences saved")
+    st.session_state["profile_preferences_flash"] = "Preferences saved"
     st.rerun(scope="fragment")
 
 
@@ -190,7 +197,9 @@ def render_profile(client: SupabaseRestClient, *, user_id: str) -> None:
                     st.error(f"The current CV PDF could not be prepared: {exc}")
                 else:
                     st.rerun(scope="fragment")
-            with st.expander("View source") as source_expander:
+            # on_change="rerun" makes .open report the real state, so the source
+            # is downloaded only once the expander is opened.
+            with st.expander("View source", on_change="rerun") as source_expander:
                 if source_expander.open:
                     try:
                         source = client.download_storage_object(cv["storage_bucket"], cv["file_path"])
@@ -201,7 +210,12 @@ def render_profile(client: SupabaseRestClient, *, user_id: str) -> None:
             st.info("No base CV uploaded.")
 
         st.markdown("**Replace CV**")
-        upload = st.file_uploader("LaTeX CV", type=["tex"], key="profile_cv_upload")
+        if flash := st.session_state.pop("profile_cv_flash", None):
+            st.success(flash)
+        # A new key after each successful replace clears the uploader, so the
+        # same file can't be saved and parsed (and charged) a second time.
+        upload_nonce = st.session_state.get("profile_cv_upload_nonce", 0)
+        upload = st.file_uploader("LaTeX CV", type=["tex"], key=f"profile_cv_upload_{upload_nonce}")
         valid_source = None
         if upload is not None:
             try:
@@ -219,11 +233,12 @@ def render_profile(client: SupabaseRestClient, *, user_id: str) -> None:
                         parser=_parse_uploaded_cv, model=os.getenv("OPENAI_MODEL", "gpt-6-luna"),
                     )
             except Exception as exc:
-                st.error(f"CV replacement failed. The previous active CV and profile were preserved. {exc}")
+                st.error(f"CV replacement failed. The previous active CV and profile were preserved. {user_facing_error(exc)}")
             else:
                 if cv:
                     st.session_state.pop(f"profile_base_pdf_{cv['id']}", None)
-                st.success("CV and CandidateProfile updated")
+                st.session_state["profile_cv_flash"] = "CV and CandidateProfile updated"
+                st.session_state["profile_cv_upload_nonce"] = upload_nonce + 1
                 st.rerun(scope="fragment")
     with candidate_col:
         _candidate_preview(context["candidate"])

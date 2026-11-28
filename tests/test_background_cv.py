@@ -121,7 +121,7 @@ def test_poll_notifies_once_and_reloads_apply_eligibility(setup, monkeypatch):
     assert renders == []
 
 
-def test_ready_download_is_read_once_and_keeps_existing_actions(setup, monkeypatch):
+def test_ready_download_is_read_only_on_click_and_keeps_existing_actions(setup, monkeypatch):
     from contextlib import nullcontext
 
     state, _, job = setup
@@ -136,8 +136,10 @@ def test_ready_download_is_read_once_and_keeps_existing_actions(setup, monkeypat
     monkeypatch.setattr(dashboard, "_download_tailored_pdf_cached", lambda *args: reads.append(args) or b"%PDF-fake")
     for _ in range(2):
         dashboard._render_cv_actions(job, object(), "user-1", 2, 7, "private")
+    assert reads == []  # rendering cards must not download PDFs
+    assert all(callable(item["data"]) and item["on_click"] == "ignore" for item in downloads)
+    assert downloads[0]["data"]() == b"%PDF-fake"
     assert len(reads) == 1
-    assert all(item["data"] == b"%PDF-fake" and item["on_click"] == "ignore" for item in downloads)
     assert "Regenerate" in buttons and "View diff" in buttons
 
 

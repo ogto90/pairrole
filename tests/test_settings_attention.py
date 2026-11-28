@@ -49,11 +49,11 @@ def test_attention_items_count_and_route_each_actionable_category():
     ]
 
     assert _attention_items(jobs) == [
-        ("Verification needed", 1, "Pending / unresolved", "All", "Verification needed"),
-        ("JD required", 2, "Unaddressed", "JD required", "All unresolved"),
-        ("Ready to rate", 1, "Unaddressed", "Ready to rate", "All unresolved"),
-        ("Rating failed", 1, "Unaddressed", "Rating failed", "All unresolved"),
-        ("Location unclear", 1, "Pending / unresolved", "All", "Location unclear"),
+        ("Verification needed", 1, "Needs attention"),
+        ("JD required", 2, "Needs attention"),
+        ("Ready to rate", 1, "Ready to rate"),
+        ("Rating failed", 1, "Needs attention"),
+        ("Location unclear", 1, "Needs attention"),
     ]
 
 
@@ -115,14 +115,12 @@ def test_attention_navigation_sets_jobs_page_and_matching_filters(monkeypatch):
 
     state = {}
     monkeypatch.setattr(st, "session_state", state)
-    _navigate_to_dashboard("Pending / unresolved", "All", "Verification needed")
+    _navigate_to_dashboard("Ready to rate")
     assert state == {
         "app_page": "Jobs",
         "dashboard_section": "Jobs",
-        "dashboard_status": "Pending / unresolved",
+        "dashboard_status": "Ready to rate",
         "dashboard_status_initialized": True,
-        "dashboard_fit_state": "All",
-        "pending_reason_filter": "Verification needed",
     }
 
 
