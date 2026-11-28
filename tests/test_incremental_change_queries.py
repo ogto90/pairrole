@@ -30,7 +30,9 @@ def test_change_notice_reports_failures_without_exposing_error_details(monkeypat
     future = Future()
     future.set_exception(PersistenceError("private backend details"))
     state = {"dashboard_background_checks": {( "", "user-1"): {"future": future, "next_check": float("inf")}}}
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state, warning=warnings.append))
+    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+        session_state=state, warning=warnings.append, button=lambda *_args, **_kwargs: False,
+    ))
     dashboard._render_dashboard_change_notice.__wrapped__(object(), user_id="user-1")
     assert len(warnings) == 1
     assert "failed" in warnings[0] and "private" not in warnings[0]

@@ -107,6 +107,16 @@ def _fields(prefix: str, scheduled: bool, row: dict | None = None) -> tuple[str,
     return interview_type, date, name, role, notes
 
 
+def _flash(key: str, kind: str, message: str) -> None:
+    """Queue a message to show after the next rerun, which would clear it if shown now."""
+    st.session_state.setdefault(key, []).append((kind, message))
+
+
+def _show_flashes(key: str) -> None:
+    for kind, message in st.session_state.pop(key, []):
+        getattr(st, kind)(message)
+
+
 def _render_saved(client: SupabaseRestClient, user_id: str, preparation_id: str) -> None:
     row = get_interview_preparation(client, user_id=user_id, preparation_id=preparation_id)
     source = row["source_context"]
@@ -127,6 +137,7 @@ def _render_saved(client: SupabaseRestClient, user_id: str, preparation_id: str)
             st.error(str(exc))
             return
         save = st.form_submit_button("Save changes")
+    _show_flashes(f"interview-details-flash-{preparation_id}")
     if save:
         try:
             update_interview_preparation(
@@ -137,7 +148,7 @@ def _render_saved(client: SupabaseRestClient, user_id: str, preparation_id: str)
         except (ValueError, PersistenceError):
             st.error("Could not save interview details. Please retry.")
         else:
-            st.success("Interview details saved.")
+            _flash(f"interview-details-flash-{preparation_id}", "success", "Interview details saved.")
             st.rerun(scope="fragment")
     _render_pack(client, user_id, row)
 
@@ -191,18 +202,21 @@ def _render_pack(client: SupabaseRestClient, user_id: str, row: dict) -> None:
     )
     action = "Regenerate preparation pack" if has_pack else "Generate preparation pack"
     st.caption("Each generation or regeneration makes OpenAI API requests and may incur usage charges.")
+    flash_key = f"interview-pack-flash-{preparation_id}"
+    _show_flashes(flash_key)
     if st.button(action, key=f"interview-pack-generate-{preparation_id}", disabled=not consent):
         with st.spinner("Researching the company and preparing your interview pack…"):
             try:
                 generate_preparation_pack(client, user_id=user_id, preparation_id=preparation_id, consent_confirmed=True)
             except PackGenerationError as exc:
-                st.error(str(exc))
+                _flash(flash_key, "error", str(exc))
                 if has_pack:
-                    st.info("Your previous successful preparation pack has been retained.")
+                    _flash(flash_key, "info", "Your previous successful preparation pack has been retained.")
             except (ValueError, PersistenceError):
-                st.error("The preparation pack could not be generated or saved. Any previous successful pack was retained.")
+                _flash(flash_key, "error", "The preparation pack could not be generated or saved. Any previous successful pack was retained.")
             else:
-                st.success("Preparation pack generated and saved.")
+                _flash(flash_key, "success", "Preparation pack generated and saved.")
+            # Rerun to show the new pack and status; the queued message shows above.
             st.rerun(scope="fragment")
 
     if not has_pack:

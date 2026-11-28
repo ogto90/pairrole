@@ -220,7 +220,7 @@ def test_mark_applied_navigates_to_active_applications(monkeypatch):
     _mark_applied_and_open_applications(
         client, user_id="user-1", job_id=8, cv_version_id=2, job=_job_ready_to_apply(8)
     )
-    assert state["app_page"] == "Applications"
+    assert state["_pending_app_page"] == "Applications"
     assert state["application_stage_filter"] == "Active"
     assert client.applications[0]["status"] == "applied"
 
@@ -308,6 +308,7 @@ def test_bulk_archive_hides_cards_optimistically_and_starts_background_work(monk
     assert start_bulk_archive(object(), user_id="user-1", jobs=jobs) == 2
     assert state["bulk_archive_task"] == {
         "future": future, "job_ids": [8, 9], "previous_statuses": {8: "new", 9: "new"},
+        "labels": {8: "Example — Role", 9: "Example — Role"},
     }
     assert _dashboard_job_overrides("user-1", 8) == {"review_status": "archived"}
     assert _dashboard_job_overrides("user-1", 9) == {"review_status": "archived"}
@@ -316,13 +317,14 @@ def test_bulk_archive_hides_cards_optimistically_and_starts_background_work(monk
     assert queued[0][2] == {"user_id": "user-1", "job_ids": [8, 9], "update_session_state": False}
 
 
-def test_archive_poll_reconciles_result_without_full_app_rerun(monkeypatch):
+def test_archive_poll_reconciles_result_and_reloads_the_app(monkeypatch):
     from concurrent.futures import Future
 
     future = Future()
     future.set_result(([8], [(9, "write failed")]))
     state = {"bulk_archive_task": {
         "future": future, "job_ids": [8, 9], "previous_statuses": {8: "new", 9: "rated"},
+        "labels": {9: "Acme — Security Engineer"},
     }}
     reruns = []
     refreshed = []
@@ -340,12 +342,13 @@ def test_archive_poll_reconciles_result_without_full_app_rerun(monkeypatch):
     getattr(_poll_bulk_archive_task, "__wrapped__", _poll_bulk_archive_task)("user-1")
 
     assert "bulk_archive_task" not in state
-    assert state["bulk_archive_result"] == {
-        "archived": 1, "failed": [(9, "write failed")], "job_ids": [8, 9],
+    assert "bulk_archive_result" not in state
+    assert state["bulk_archive_flash"] == {
+        "archived": 1, "failed": [("Acme — Security Engineer", "write failed")], "job_ids": [8, 9],
     }
     assert _dashboard_job_overrides("user-1", 9) == {"review_status": "rated"}
     assert refreshed == []
-    assert reruns == []
+    assert reruns == [{"scope": "app"}]
 
 
 def test_bulk_rating_starts_in_background_and_deselects_jobs(monkeypatch):
@@ -372,7 +375,9 @@ def test_bulk_rating_starts_in_background_and_deselects_jobs(monkeypatch):
         [job], object(), user_id="user-1", cv_version_id=2,
         candidate_profile_id=7, failed_fingerprints={},
     ) == 1
-    assert state["bulk_rating_task"] == {"future": future, "job_ids": [18]}
+    assert state["bulk_rating_task"] == {
+        "future": future, "job_ids": [18], "labels": {18: ("Example", "Security Engineer")},
+    }
     assert "archive-select-18" not in state
     assert queued[0][0].__name__ == "_run_bulk_rating_task"
 
@@ -420,7 +425,7 @@ def test_bulk_rating_result_is_applied_by_the_shared_update_action(monkeypatch):
     }
 
 
-def test_bulk_rating_poller_publishes_completed_result_without_refreshing_data(monkeypatch):
+def test_bulk_rating_poller_applies_completed_result_and_reloads_the_app(monkeypatch):
     from concurrent.futures import Future
     from ui.dashboard import _poll_bulk_rating_task
 
@@ -436,11 +441,12 @@ def test_bulk_rating_poller_publishes_completed_result_without_refreshing_data(m
         session_state=state, rerun=lambda **kwargs: reruns.append(kwargs), toast=lambda *_args: None,
     ))
 
-    getattr(_poll_bulk_rating_task, "__wrapped__", _poll_bulk_rating_task)()
+    getattr(_poll_bulk_rating_task, "__wrapped__", _poll_bulk_rating_task)("user-1")
 
-    assert state["bulk_rating_result"] == {**result, "job_ids": [18]}
     assert "bulk_rating_task" not in state
-    assert reruns == []
+    assert "bulk_rating_result" not in state
+    assert state["bulk_rate_flash"] == {"rated": 1, "cache_hits": 0, "failed": []}
+    assert reruns == [{"scope": "app"}]
 
 
 def test_manual_verification_upserts_user_scoped_outcome_and_reason():
@@ -810,19 +816,53 @@ def test_pending_retry_runner_reports_missing_ids_without_exposing_stderr(monkey
     assert "private secret" not in str(exc.value)
 
 
-def test_failed_bulk_retry_does_not_mark_jobs_attempted(monkeypatch):
+def test_pending_retry_runs_in_background_and_reports_when_done(monkeypatch):
+    from concurrent.futures import Future
     import ui.dashboard as dashboard
+
+    class Rerun(Exception):
+        pass
 
     job = _job_for_retry(1246, "target_match")
     state = {}
-    errors = []
+    reruns = []
+    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+        session_state=state,
+        rerun=lambda **kwargs: reruns.append(kwargs) or (_ for _ in ()).throw(Rerun()),
+        error=lambda message: pytest.fail(message),
+    ))
+    future = Future()
+    monkeypatch.setattr(dashboard, "_ARCHIVE_EXECUTOR", SimpleNamespace(submit=lambda *_args, **_kwargs: future))
+
+    with pytest.raises(Rerun):
+        dashboard._retry_pending_jobs([job], user_id="user-1", bulk=True)
+    assert state["pending_retry_task"]["job_ids"] == [1246]
+    assert dashboard._job_operation_busy(1246)
+
+    poll = getattr(dashboard._poll_pending_retry_task, "__wrapped__", dashboard._poll_pending_retry_task)
+    poll()  # still running: nothing happens
+    assert reruns == [{"scope": "fragment"}]
+
+    future.set_result({"jobs": [{"availability": "expired"}]})
+    with pytest.raises(Rerun):
+        poll()
+    assert reruns[-1] == {"scope": "app"}
+    assert "pending_retry_task" not in state
+    assert state["pending_bulk_attempted_ids"] == [1246]
+    assert state["pending_retry_flash"].startswith("Listing confirmed expired")
+
+
+def test_failed_bulk_retry_does_not_mark_jobs_attempted(monkeypatch):
+    from concurrent.futures import Future
+    import ui.dashboard as dashboard
+
+    state = {}
     monkeypatch.setattr(dashboard.st, "session_state", state)
-    monkeypatch.setattr(dashboard.st, "spinner", lambda *_: nullcontext())
-    monkeypatch.setattr(dashboard.st, "error", errors.append)
-    monkeypatch.setattr(dashboard, "run_pending_evidence_retry", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("Selected jobs were not found: 1246.")))
-    dashboard._retry_pending_jobs([job], user_id="user-1", bulk=True)
+    future = Future()
+    future.set_exception(RuntimeError("Selected jobs were not found: 1246."))
+    dashboard._collect_pending_retry_task({"future": future, "job_ids": [1246], "bulk": True})
     assert "pending_bulk_attempted_ids" not in state
-    assert "1246" in errors[0]
+    assert "1246" in state["pending_retry_error"]
 
 
 def test_evidence_retry_requires_a_plausible_profile_relative_role():
@@ -930,7 +970,7 @@ def test_archive_action_requests_a_full_rerun_when_membership_changes(monkeypatc
             _dashboard_job(89, "Security Engineer"), FakeClient(), user_id="user-1",
             cv_version_id=3, active_profile_id=7, failed_fingerprints={}, disabled=False,
         )
-    assert rerun_calls == [{}]
+    assert rerun_calls == [{"scope": "app"}]
 
 
 def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypatch):
@@ -941,6 +981,11 @@ def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypa
         lambda *args, **kwargs: calls.append((args, kwargs)) or {
             "fit_score": 82, "strengths": ["Owned security program"], "gaps": ["Limited cloud depth"]
         },
+    )
+    summary_refreshes = []
+    monkeypatch.setattr(
+        "ui.dashboard._refresh_listing_summary_after_action",
+        lambda _client, **kwargs: summary_refreshes.append(kwargs),
     )
     monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
         session_state={},
@@ -963,7 +1008,8 @@ def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypa
         "user_id": "user-1", "cv_version_id": 3, "candidate_profile_id": 7,
         "job_id": 10, "jd_text": "A complete job description",
     }
-    assert reruns == [{"scope": "fragment"}]
+    assert summary_refreshes == [{"user_id": "user-1", "job_id": 10}]
+    assert reruns == [{"scope": "app"}]
     assert _dashboard_job_overrides("user-1", 10) == {
         "fit_score": 82,
         "fit_strengths": ("Owned security program",),
@@ -1126,11 +1172,10 @@ def test_mark_applied_navigates_to_applications_without_mutating_status_widget(m
     context = nullcontext()
     monkeypatch.setattr("ui.dashboard.mark_applied", lambda *args, **kwargs: None)
 
+    reruns = []
+
     def click_button(label, **kwargs):
-        if label == "Mark applied":
-            kwargs["on_click"](*kwargs.get("args", ()), **kwargs.get("kwargs", {}))
-            return True
-        return False
+        return label == "Mark applied"
 
     monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
         session_state=status,
@@ -1142,6 +1187,8 @@ def test_mark_applied_navigates_to_applications_without_mutating_status_widget(m
         subheader=lambda *_args, **_kwargs: None,
         link_button=lambda *_args, **_kwargs: None,
         button=click_button,
+        popover=lambda *_args, **_kwargs: context,
+        rerun=lambda **kwargs: reruns.append(kwargs),
         caption=lambda *_: None,
         error=lambda *_: pytest.fail("unexpected dashboard error"),
     ))
@@ -1158,8 +1205,9 @@ def test_mark_applied_navigates_to_applications_without_mutating_status_widget(m
     getattr(_render_job, "__wrapped__", _render_job)(row, object(), user_id="user-1", cv_version_id=3, active_profile_id=7, storage_bucket="private")
 
     assert status["dashboard_status"] == "Unaddressed"
-    assert status["app_page"] == "Applications"
+    assert status["_pending_app_page"] == "Applications"
     assert status["application_stage_filter"] == "Active"
+    assert reruns == [{"scope": "app"}]
 
 
 def test_saved_manual_jd_refreshes_card_when_fit_calculation_fails(monkeypatch):
@@ -1207,3 +1255,39 @@ def test_saved_manual_jd_refreshes_card_when_fit_calculation_fails(monkeypatch):
     assert refreshed == [("user-1", 12)]
     assert "job description was saved" in state["manual_jd_flash"]
     assert "manual_jd_job_id" not in state
+
+
+def test_manual_verification_saves_the_reason_the_user_chose(monkeypatch):
+    from contextlib import nullcontext
+
+    class StopRerun(Exception):
+        pass
+
+    saved = []
+    state = {"manual_verification_job_id": 93}
+    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+        session_state=state,
+        container=lambda **_kwargs: nullcontext(),
+        columns=lambda count: [nullcontext() for _ in range(count)],
+        radio=lambda *_args, **_kwargs: "I confirmed it is closed",
+        selectbox=lambda _label, options, **_kwargs: options[1],
+        text_input=lambda *_args, **_kwargs: "",
+        caption=lambda *_args, **_kwargs: None,
+        button=lambda _label, *, key, **_kwargs: key == "manual-verification-save-93",
+        error=lambda message: pytest.fail(message),
+        rerun=lambda **_kwargs: (_ for _ in ()).throw(StopRerun()),
+    ))
+    monkeypatch.setattr(dashboard, "save_manual_verification", lambda _client, **kwargs: saved.append(kwargs))
+    monkeypatch.setattr(dashboard, "_refresh_listing_summary_after_action", lambda *_args, **_kwargs: None)
+
+    with pytest.raises(StopRerun):
+        dashboard._render_manual_verification_control(
+            _dashboard_job(93, "Security Engineer"), FakeClient(), user_id="user-1", disabled=False,
+        )
+
+    assert saved == [{
+        "user_id": "user-1", "job_id": 93,
+        "verification_status": "confirmed_closed",
+        "reason": "The requisition is no longer listed",
+    }]
+    assert "manual_verification_job_id" not in state

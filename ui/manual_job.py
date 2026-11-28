@@ -9,7 +9,8 @@ from urllib.parse import urlencode
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from matching.job_metadata import PAGE_HEADINGS, SCOPE_OR_NAV_COMPANIES, normalize_metadata
-from .manual_jd import rate_job_with_manual_jd, validate_manual_jd
+from .errors import user_facing_error
+from .manual_jd import ManualJDOperationError, rate_job_with_manual_jd, validate_manual_jd
 
 
 def _clean_metadata(value: str | None) -> str | None:
@@ -177,5 +178,10 @@ def create_and_rate_manual_job(
             jd_text=jd_text,
         )
     except Exception as exc:
-        raise RuntimeError(f"Manual job saved, but rating failed: {exc}") from exc
+        # ManualJDOperationError already says "Rating failed after saving the JD";
+        # report its cause so the message isn't prefixed twice.
+        cause = exc.__cause__ if isinstance(exc, ManualJDOperationError) and exc.__cause__ else exc
+        raise RuntimeError(
+            f"The job was added to your board, but rating failed: {user_facing_error(cause)}"
+        ) from exc
     return {"job": row, "created": created, "rating": rating}

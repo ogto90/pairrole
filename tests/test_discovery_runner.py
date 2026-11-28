@@ -40,3 +40,58 @@ def test_start_discovery_requires_and_forwards_resolved_user_id(monkeypatch, tmp
     assert status["passes"] == ["broad"]
     command = popen.call_args.args[0]
     assert command[-2:] == ["--user-id", "resolved-user"]
+
+
+def _running_status(path, **fields):
+    from datetime import datetime, timedelta, timezone
+
+    age = fields.pop("age", timedelta(minutes=1))
+    status = {
+        "run_id": "run-1", "status": "running", "stage": "broad search",
+        "started_at": (datetime.now(timezone.utc) - age).isoformat(), **fields,
+    }
+    path.write_text(json.dumps(status), encoding="utf-8")
+
+
+def test_running_search_whose_process_died_is_marked_failed(tmp_path):
+    import subprocess
+    import sys
+
+    finished = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+    path = tmp_path / "status.json"
+    _running_status(path, pid=int(finished.stdout))
+
+    status = read_discovery_status(path)
+
+    assert status["status"] == "failed"
+    assert "stopped unexpectedly" in status["error"]
+    assert json.loads(path.read_text())["status"] == "failed"
+
+
+def test_pid_reused_by_another_program_is_not_a_live_search(tmp_path):
+    import os
+
+    path = tmp_path / "status.json"
+    _running_status(path, pid=os.getpid())  # pytest, not the discovery script
+    assert read_discovery_status(path)["status"] == "failed"
+
+
+def test_live_search_stays_running(monkeypatch, tmp_path):
+    import ui.discovery_runner as runner
+
+    monkeypatch.setattr(runner, "_discovery_process_alive", lambda pid: True)
+    path = tmp_path / "status.json"
+    _running_status(path, pid=4242)
+    assert read_discovery_status(path)["status"] == "running"
+
+
+def test_search_without_pid_is_abandoned_only_after_the_stale_window(tmp_path):
+    from datetime import timedelta
+
+    recent = tmp_path / "recent.json"
+    _running_status(recent, age=timedelta(minutes=5))
+    assert read_discovery_status(recent)["status"] == "running"
+
+    old = tmp_path / "old.json"
+    _running_status(old, age=timedelta(hours=14))
+    assert read_discovery_status(old)["status"] == "failed"
