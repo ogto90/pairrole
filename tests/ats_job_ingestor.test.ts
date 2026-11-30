@@ -616,3 +616,31 @@ test("oversized full Greenhouse response falls back to a complete lightweight sn
   expect(result.snapshotComplete).toBe(true)
   expect(result.jobs).toHaveLength(1)
 })
+
+test("full Greenhouse response over the body cap falls back to the lightweight snapshot", async () => {
+  const lightweight = JSON.stringify({ jobs: [{ id: 42, title: "Security Lead", absolute_url: "https://boards.greenhouse.io/acme/jobs/42" }] })
+  const result = await fetchAtsJobs(company("greenhouse", "acme"), {
+    now, resolveHost,
+    maxBodyBytes: lightweight.length + 10,
+    fetchImpl: fetchMap({
+      "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true": response(200, JSON.stringify({ jobs: [{ id: 42, title: "Security Lead", content: "x".repeat(5000) }] })),
+      "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=false": response(200, lightweight),
+    }),
+  })
+  expect(result.success).toBe(true)
+  expect(result.snapshotComplete).toBe(true)
+  expect(result.jobs).toHaveLength(1)
+})
+
+test("lightweight Greenhouse snapshot over the body cap still fails cleanly", async () => {
+  const result = await fetchAtsJobs(company("greenhouse", "acme"), {
+    now, resolveHost,
+    maxBodyBytes: 100,
+    fetchImpl: fetchMap({
+      "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true": response(200, "x".repeat(500)),
+      "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=false": response(200, "x".repeat(500)),
+    }),
+  })
+  expect(result.success).toBe(false)
+  expect(result.error).toContain("response exceeds 100 bytes")
+})

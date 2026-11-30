@@ -7,6 +7,7 @@ import streamlit as st
 
 from .dashboard_data import DashboardJob
 from .discovery_runner import format_elapsed, read_discovery_status, start_discovery
+from .isolated_fragment import run_isolated
 
 
 def _plural(count: int, noun: str) -> str:
@@ -222,5 +223,5 @@ def render_settings(
                 st.session_state["dismissed_discovery_run_id"] = status.get("run_id")
                 st.rerun(scope="fragment")
 
-    discovery_panel()
+    run_isolated(discovery_panel)
     _render_attention_summary(jobs)

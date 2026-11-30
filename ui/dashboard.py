@@ -60,6 +60,7 @@ from .manual_jd import (
 )
 from .preference_override import load_preference_overrides, remove_preference_override, save_preference_override
 from .discovery_history import render_latest_discovery
+from .isolated_fragment import run_isolated
 from .dashboard_data import (
     DashboardJob,
     application_view_jobs,
@@ -3596,12 +3597,12 @@ def render_dashboard(
     storage_bucket: str,
     page_info=None,
 ) -> None:
-    _poll_bulk_rating_task(user_id)
-    _poll_bulk_archive_task(user_id)
-    _poll_pending_retry_task()
+    run_isolated(_poll_bulk_rating_task, user_id)
+    run_isolated(_poll_bulk_archive_task, user_id)
+    run_isolated(_poll_pending_retry_task)
     if page_info is not None and page_info.pending_count:
         _ensure_dashboard_summary_refresh(client, user_id=user_id)
-    _render_dashboard_change_notice(client, user_id=user_id)
+    run_isolated(_render_dashboard_change_notice, client, user_id=user_id)
     _render_dashboard_body(
         jobs, active_profile_id, client, user_id=user_id,
         cv_version_id=cv_version_id, storage_bucket=storage_bucket, page_info=page_info,
@@ -3840,7 +3841,7 @@ def _render_dashboard_body(
     archive_pagination: tuple[int, int, int, int] | None = None
     if section == "Jobs":
         _initialize_dashboard_status()
-        render_latest_discovery(client, user_id=user_id, project_url=client.base_url)
+        run_isolated(render_latest_discovery, client, user_id=user_id, project_url=client.base_url)
         controls = st.columns([1, 2])
         with controls[0]:
             status_filter = st.selectbox(
@@ -4023,7 +4024,7 @@ def render_applications(
     st.title("Applications")
     if page_info is not None and page_info.pending_count:
         _ensure_dashboard_summary_refresh(client, user_id=user_id)
-    _render_dashboard_change_notice(client, user_id=user_id)
+    run_isolated(_render_dashboard_change_notice, client, user_id=user_id)
     _post_it_styles()
     selected_interview_job = st.session_state.get("interview_prep_job_id")
     if selected_interview_job is not None and any(
