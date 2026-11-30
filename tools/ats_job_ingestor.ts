@@ -125,6 +125,10 @@ async function fetchText(urlRaw: string, options: Required<Pick<AtsFetchOptions,
   throw new Error("too many redirects")
 }
 
+function isBodyLimitError(error: unknown): boolean {
+  return error instanceof Error && /^response exceeds \d+ bytes$/.test(error.message)
+}
+
 function retryableStatus(status: number): boolean {
   return status === 429 || status >= 500
 }
@@ -544,11 +548,20 @@ export async function fetchAtsJobs(company: CompanyRecord, options: AtsFetchOpti
         snapshotComplete, httpStatus,
       }
     } else {
-      let response = await fetchJson(apiUrl, options)
-      // Oversized full boards can exceed the body cap; retain the complete lightweight snapshot.
-      if (provider === "greenhouse" && response.status === 200 && !response.parsed) {
-        response = await fetchJson(apiUrl.replace("content=true", "content=false"), options)
+      const lightweightUrl = apiUrl.replace("content=true", "content=false")
+      const canFallBack = provider === "greenhouse" && lightweightUrl !== apiUrl
+      let response: Awaited<ReturnType<typeof fetchJson>> | null = null
+      try {
+        response = await fetchJson(apiUrl, options)
+      } catch (error) {
+        // The body cap throws for oversized full boards; only that case may fall back.
+        if (!canFallBack || !isBodyLimitError(error)) throw error
       }
+      // Oversized or unparseable full boards: retain the complete lightweight snapshot.
+      if (canFallBack && (!response || (response.status === 200 && !response.parsed))) {
+        response = await fetchJson(lightweightUrl, options)
+      }
+      if (!response) throw new Error(`${provider} fetch returned no response`)
       httpStatus = response.status
       if (response.status < 200 || response.status >= 300 || !response.parsed || typeof response.parsed !== "object") {
         return { companyId: company.id, provider, identifier, fetchedAt: now, jobs: [], allJobs: [], success: false, boardStatus: response.status === 429 ? "rate_limited" : "failed", snapshotComplete: false, error: `${provider} fetch failed with ${response.status}`, httpStatus: response.status, retryable: retryableStatus(response.status) }
