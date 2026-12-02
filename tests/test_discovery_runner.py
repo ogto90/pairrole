@@ -1,4 +1,5 @@
 import json
+import pytest
 from unittest.mock import patch
 
 from ui.discovery_runner import format_elapsed, read_discovery_status, start_discovery
@@ -74,6 +75,19 @@ def test_pid_reused_by_another_program_is_not_a_live_search(tmp_path):
     path = tmp_path / "status.json"
     _running_status(path, pid=os.getpid())  # pytest, not the discovery script
     assert read_discovery_status(path)["status"] == "failed"
+
+
+@pytest.mark.parametrize("cmdline, expected", [
+    (b"/usr/bin/python3\0/repo/scripts/run_dashboard_discovery.py\0--status-file\0s.json\0", True),
+    (b"python\0-m\0pytest\0tests/test_run_dashboard_discovery.py\0-q\0", False),
+    (b"python\0/repo/scripts/run_dashboard_discovery.py.bak\0", False),
+    (b"run_dashboard_discovery.py\0", False),
+    (b"", False),
+])
+def test_only_the_discovery_script_counts_as_a_live_search(cmdline, expected):
+    from ui.discovery_runner import _is_discovery_command
+
+    assert _is_discovery_command(cmdline) is expected
 
 
 def test_live_search_stays_running(monkeypatch, tmp_path):
