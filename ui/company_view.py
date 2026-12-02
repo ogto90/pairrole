@@ -143,9 +143,19 @@ def _rows(jobs: list[DashboardJob]) -> list[dict]:
     } for job in jobs]
 
 
-@st.dialog("Company listings", width="large")
 def show_company_dialog(client: SupabaseRestClient, user_id: str, name: str) -> None:
-    """Pop-up over the current view; clicking outside, Esc or X closes it without a rerun."""
+    """Open a pop-up over the current view; outside click, Esc, X or Close return to the same spot.
+
+    The browser reuses an open dialog's content unless the dialog's id changes,
+    and Streamlit derives that id from the title. With one fixed title,
+    reopening it for a company with fewer groups left the previous company's
+    extra tables below the Close button, so the company name is the title.
+    """
+    title = re.sub(r"([\\`*_\[\]<>#|~])", r"\\\1", name.strip()) or "Company listings"
+    st.dialog(title, width="large")(_company_dialog_body)(client, user_id, name)
+
+
+def _company_dialog_body(client: SupabaseRestClient, user_id: str, name: str) -> None:
     render_company_listings(client, user_id, name)
     # Closing programmatically needs a full rerun; the view's widgets keep their state.
     if st.button("Close", key="company-dialog-close"):
@@ -157,7 +167,6 @@ def render_company_listings(client: SupabaseRestClient, user_id: str, name: str)
     if not name:
         st.info("No company was selected.")
         return
-    st.subheader(name)
     try:
         with st.spinner("Loading this company's listings…", show_time=False):
             candidates = _fetch_company_jobs(client, user_id, name)
