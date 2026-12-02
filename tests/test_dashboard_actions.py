@@ -4,7 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import ui.dashboard as dashboard
-from ui.dashboard import _dashboard_job_overrides, _get_all_job_rows, _initialize_dashboard_status, _mark_applied_and_open_applications, _poll_bulk_archive_task, _render_bulk_rating_status, _retry_rating, archive_job, archive_jobs, mark_applied, pending_retry_cohorts, rate_jobs, run_pending_evidence_retry, save_listing_url, save_manual_language_status, save_manual_location_status, save_manual_verification, save_manual_work_model, start_bulk_archive, start_bulk_rating, sync_dashboard_context, validate_listing_url
+from ui.dashboard import _dashboard_job_overrides, _get_all_job_rows, _initialize_dashboard_status, _mark_applied_and_notify, _open_active_applications, _poll_bulk_archive_task, _render_bulk_rating_status, _retry_rating, archive_job, archive_jobs, mark_applied, pending_retry_cohorts, rate_jobs, run_pending_evidence_retry, save_listing_url, save_manual_language_status, save_manual_location_status, save_manual_verification, save_manual_work_model, start_bulk_archive, start_bulk_rating, sync_dashboard_context, validate_listing_url
 from ui.dashboard_data import DashboardJob, can_retry_pending_evidence
 from matching.candidate_profile_persistence import PersistenceError
 
@@ -213,22 +213,29 @@ def test_mark_applied_twice_is_rejected_without_duplicate_application():
     assert client.applications[0]["status"] == "applied"
 
 
-def test_mark_applied_navigates_to_active_applications(monkeypatch):
+def test_mark_applied_stays_on_jobs_and_leaves_a_notice(monkeypatch):
     client = FakeClient()
     state = {}
     monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
-    _mark_applied_and_open_applications(
-        client, user_id="user-1", job_id=8, cv_version_id=2, job=_job_ready_to_apply(8)
-    )
+    job = _job_ready_to_apply(8)
+    _mark_applied_and_notify(client, user_id="user-1", job_id=8, cv_version_id=2, job=job)
+    assert "_pending_app_page" not in state
+    assert state["applied_flash"] == f"{job.company} · {job.title} marked as applied."
+    assert client.applications[0]["status"] == "applied"
+
+
+def test_applied_notice_link_opens_active_applications(monkeypatch):
+    state = {}
+    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
+    _open_active_applications()
     assert state["_pending_app_page"] == "Applications"
     assert state["application_stage_filter"] == "Active"
-    assert client.applications[0]["status"] == "applied"
 
 
 def test_mark_applied_updates_card_snapshot_to_retained_without_expiry(monkeypatch):
     job = replace(
         _job_ready_to_apply(8),
-        tailored_expires_at="2026-12-01T00:00:00+00:00",
+        tailored_expires_at="2099-12-01T00:00:00+00:00",
     )
     state = {
         "dashboard_jobs_snapshot_by_user": {"user-1": [job]},
@@ -252,7 +259,7 @@ def test_failed_mark_applied_does_not_change_dashboard_section(monkeypatch):
     client.applications.append({"id": 1, "job_id": 8, "user_id": "user-1", "status": "applied"})
     state = {"dashboard_section": "Jobs"}
     monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
-    _mark_applied_and_open_applications(
+    _mark_applied_and_notify(
         client, user_id="user-1", job_id=8, cv_version_id=2, job=_job_ready_to_apply(8)
     )
     assert state["dashboard_section"] == "Jobs"
@@ -1167,7 +1174,7 @@ def test_section_selection_keeps_select_all_without_individual_listing_dropdown(
     assert calls[0][1]["key"] == "select-all-Ready to rate"
 
 
-def test_mark_applied_navigates_to_applications_without_mutating_status_widget(monkeypatch):
+def test_mark_applied_stays_on_jobs_without_mutating_status_widget(monkeypatch):
     status = {"dashboard_status": "Unaddressed"}
     context = nullcontext()
     monkeypatch.setattr("ui.dashboard.mark_applied", lambda *args, **kwargs: None)
@@ -1205,8 +1212,8 @@ def test_mark_applied_navigates_to_applications_without_mutating_status_widget(m
     getattr(_render_job, "__wrapped__", _render_job)(row, object(), user_id="user-1", cv_version_id=3, active_profile_id=7, storage_bucket="private")
 
     assert status["dashboard_status"] == "Unaddressed"
-    assert status["_pending_app_page"] == "Applications"
-    assert status["application_stage_filter"] == "Active"
+    assert "_pending_app_page" not in status
+    assert status["applied_flash"] == "Acme · Security Lead marked as applied."
     assert reruns == [{"scope": "app"}]
 
 

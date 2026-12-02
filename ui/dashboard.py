@@ -1296,7 +1296,7 @@ def mark_applied(
     )
 
 
-def _mark_applied_and_open_applications(
+def _mark_applied_and_notify(
     client: SupabaseRestClient,
     *,
     user_id: str,
@@ -1304,11 +1304,20 @@ def _mark_applied_and_open_applications(
     cv_version_id: int,
     job: DashboardJob,
 ) -> None:
+    """Mark a listing applied and stay on the current view with a notice.
+
+    Staying put lets the user work through several listings in a row; the
+    notice links to the Applications page for the one just applied to.
+    """
     try:
         mark_applied(client, user_id=user_id, job_id=job_id, cv_version_id=cv_version_id, job=job)
     except (PersistenceError, ValueError) as exc:
         st.session_state["application_action_error"] = str(exc)
         return
+    st.session_state["applied_flash"] = f"{job.company} · {job.title} marked as applied."
+
+
+def _open_active_applications() -> None:
     # app.py applies this before drawing the page selector on the next full run.
     st.session_state["_pending_app_page"] = "Applications"
     st.session_state["application_stage_filter"] = "Active"
@@ -2627,7 +2636,7 @@ def _render_lifecycle_actions(
                     key=f"applied-{job.id}",
                     disabled=disabled or application_action_blocked,
                 ):
-                    _mark_applied_and_open_applications(
+                    _mark_applied_and_notify(
                         client, user_id=user_id, job_id=job.id, cv_version_id=cv_version_id, job=job,
                     )
                     if "application_action_error" in st.session_state:
@@ -2754,9 +2763,9 @@ def _render_metadata_field_content(
             type="tertiary",
             width="content",
         ):
-            from .company_view import open_company_page
+            from .company_view import show_company_dialog
 
-            open_company_page(current_value)
+            show_company_dialog(client, user_id, current_value)
         if st.button(
             ":material/edit:", key=f"edit-metadata-{job.id}-{field}",
             help=f"Edit {field}", disabled=disabled, type="tertiary",
@@ -3804,6 +3813,10 @@ def _render_dashboard_body(
         st.info(flash)
     if flash := st.session_state.pop("application_action_error", None):
         st.error(f"Could not update the application: {flash}")
+    if flash := st.session_state.pop("applied_flash", None):
+        notice, action = st.columns([4, 1], vertical_alignment="center")
+        notice.success(flash)
+        action.button("Open Applications", key="applied-flash-open", on_click=_open_active_applications)
     if flash := st.session_state.pop("pending_retry_flash", None):
         st.success(flash)
     if flash := st.session_state.pop("pending_retry_error", None):

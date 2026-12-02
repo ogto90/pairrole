@@ -1,4 +1,4 @@
-"""Company page: every listing for one company, and likely aliases, by status."""
+"""Company pop-up: every listing for one company, and likely aliases, by status."""
 
 from __future__ import annotations
 
@@ -102,29 +102,6 @@ def group_company_jobs(jobs: Iterable[DashboardJob]) -> list[tuple[str, list[Das
     return [(label, sort_dashboard_jobs(rows)) for label, rows in grouped.items() if rows]
 
 
-# Navigation widgets whose values Streamlit discards while the company page is
-# shown (widgets not drawn in a run lose their state); restored on Back.
-_RETURN_KEYS = (
-    "app_page", "dashboard_section", "dashboard_status", "dashboard_search",
-    "archive_category_filter", "archive_search", "application_stage_filter", "applications_search",
-)
-
-
-def open_company_page(company: str) -> None:
-    """Navigate to the company page; the URL keeps it across a browser refresh."""
-    st.session_state["_company_return_state"] = {
-        key: st.session_state[key] for key in _RETURN_KEYS if key in st.session_state
-    }
-    st.query_params.update({"view": "company", "name": company})
-    st.rerun(scope="app")
-
-
-def _close_company_page() -> None:
-    # Runs before the next script run, so the widgets are recreated with these values.
-    st.session_state.update(st.session_state.pop("_company_return_state", {}))
-    st.query_params.clear()
-
-
 def _fetch_company_jobs(client: SupabaseRestClient, user_id: str, name: str) -> list[DashboardJob]:
     from .dashboard import _dashboard_job_overrides
     from .dashboard_summary import fetch_dashboard_page
@@ -166,13 +143,21 @@ def _rows(jobs: list[DashboardJob]) -> list[dict]:
     } for job in jobs]
 
 
-def render_company_page(client: SupabaseRestClient, user_id: str) -> None:
-    name = str(st.query_params.get("name") or "").strip()
-    st.button("← Back", key="company-page-back", on_click=_close_company_page)
+@st.dialog("Company listings", width="large")
+def show_company_dialog(client: SupabaseRestClient, user_id: str, name: str) -> None:
+    """Pop-up over the current view; clicking outside, Esc or X closes it without a rerun."""
+    render_company_listings(client, user_id, name)
+    # Closing programmatically needs a full rerun; the view's widgets keep their state.
+    if st.button("Close", key="company-dialog-close"):
+        st.rerun()
+
+
+def render_company_listings(client: SupabaseRestClient, user_id: str, name: str) -> None:
+    name = (name or "").strip()
     if not name:
         st.info("No company was selected.")
         return
-    st.title(name)
+    st.subheader(name)
     try:
         with st.spinner("Loading this company's listings…", show_time=False):
             candidates = _fetch_company_jobs(client, user_id, name)
@@ -202,7 +187,7 @@ def render_company_page(client: SupabaseRestClient, user_id: str) -> None:
     groups = group_company_jobs(jobs)
     st.caption(" · ".join(f"{label}: {len(rows)}" for label, rows in groups) + f" · {len(jobs)} total")
     for label, rows in groups:
-        st.subheader(f"{label} ({len(rows)})")
+        st.markdown(f"**{label} ({len(rows)})**")
         st.dataframe(
             _rows(rows),
             hide_index=True,
