@@ -61,6 +61,16 @@ INTERRUPTED_ERROR = (
 )
 
 
+def _is_discovery_command(cmdline: bytes) -> bool:
+    """Whether /proc cmdline is ``python .../run_dashboard_discovery.py ...`` (see start_discovery).
+
+    Only the script argument counts: a substring match also accepted e.g.
+    ``pytest tests/test_run_dashboard_discovery.py`` as a live search.
+    """
+    args = cmdline.split(b"\0")
+    return len(args) > 1 and Path(os.fsdecode(args[1])).name == "run_dashboard_discovery.py"
+
+
 def _discovery_process_alive(pid: Any) -> bool | None:
     """True/False when it can be determined, None when it cannot."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
@@ -71,7 +81,7 @@ def _discovery_process_alive(pid: Any) -> bool | None:
             # A reused pid or an unreaped (zombie) child is not our live search.
             if proc.joinpath("stat").read_text().split(")")[-1].split()[0] == "Z":
                 return False
-            return b"run_dashboard_discovery.py" in proc.joinpath("cmdline").read_bytes()
+            return _is_discovery_command(proc.joinpath("cmdline").read_bytes())
         except (FileNotFoundError, ProcessLookupError):
             return False
         except OSError:
