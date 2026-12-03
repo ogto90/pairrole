@@ -17,11 +17,15 @@ SUITES = {
                "tests/test_tailored_cv.py", "tests/test_gap_generalization.py",
                "tests/test_gap_recommendations.py", "tests/test_manual_jd.py",
                "tests/test_interview_preparation_pack.py", "tests/test_interview_prep_ui.py",
-               "tests/security/test_regression_gate.py"],
+               "tests/security/test_regression_gate.py",
+               # Plan-based CV tailoring (tailored_cv_v5): guards, guardrails, pipeline.
+               "tests/test_cv_template.py", "tests/test_tailoring_guardrails.py",
+               "tests/test_tailoring_guards.py", "tests/test_tailoring_pipeline.py",
+               "tests/test_tailoring_profile.py"],
     "http": ["tests/safe_http.test.ts", "tests/postgrest_metrics.test.ts"],
     "database": ["tests/security/test_database_authorization.py"],
 }
-# These four cases launch a real Bubblewrap/TeX process. GitHub-hosted Ubuntu
+# These cases launch a real Bubblewrap/TeX process. GitHub-hosted Ubuntu
 # denies the unprivileged network namespace they require, so run them only on a
 # trusted, namespace-capable local host. The portable gate deselects exactly
 # these cases; the full Python suite still requires them.
@@ -30,6 +34,8 @@ LOCAL_SANDBOX_CASES = {
     "tests/test_cv_artifact_safety.py::test_daily_report_helper_compiles_trusted_cv",
     "tests/test_cv_artifact_safety.py::test_daily_report_helper_contains_hostile_latex",
     "tests/test_tailored_cv.py::test_squads_luna_ampersand_regression_compiles_after_sanitization",
+    "tests/test_tailoring_guards.py::test_empty_plan_compiles",
+    "tests/test_tailoring_guards.py::test_escaped_model_text_compiles",
 }
 SUITES["python-portable"] = SUITES["python"]
 # These acceptance cases must execute even if future test selection changes.
@@ -55,6 +61,19 @@ REQUIRED = {
         "test_generation_service_requires_explicit_private_context_consent",
         "test_invalid_candidate_and_source_references_are_rejected",
         "test_pack_requires_explicit_consent_and_generates_only_on_button",
+        "test_empty_plan_compiles",
+        "test_escaped_model_text_compiles",
+        "test_comment_stripping_removes_guardrails_and_private_notes",
+        "test_model_view_never_contains_regexes",
+        "test_empty_plan_renders_the_stripped_base_exactly",
+        "test_injected_job_instructions_cannot_pass_the_guards",
+        "test_g2_rejects_removed_locked_text_and_locked_changes",
+        "test_g4_rejects_a_job_description_only_tool",
+        "test_prompt_injection_obeyed_by_the_model_is_rejected",
+        "test_two_invalid_plans_persist_nothing_and_write_private_diagnostics",
+        "test_model_input_and_artifact_never_contain_comments",
+        "test_unconfirmed_or_changed_guardrails_block_tailoring",
+        "test_confirmation_targets_exactly_the_reviewed_hash",
     },
     "http": {
         "rejects private, special-use, mapped, and transition addresses",
@@ -75,12 +94,15 @@ REQUIRED = {
         "test_generation_rpc_checks_owner_and_retry_identity",
         "test_cv_bucket_is_private",
         "test_listing_already_applied_to_stays_out_of_ready_to_rate_after_profile_edits",
+        "test_tailoring_columns_respect_base_and_tailored_scope",
     },
 }
 REQUIRED["python-portable"] = REQUIRED["python"] - {
     "test_real_sandbox_hides_environment_files_and_network",
     "test_daily_report_helper_contains_hostile_latex",
     "test_daily_report_helper_compiles_trusted_cv",
+    "test_empty_plan_compiles",
+    "test_escaped_model_text_compiles",
 }
 
 

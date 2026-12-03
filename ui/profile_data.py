@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlencode
@@ -21,7 +22,14 @@ from matching.candidate_profile_persistence import (
     sha256_bytes,
     supabase_data_revision,
 )
+from matching.cv_template import TEMPLATE_CONTRACT_VERSION, CVTemplateError, parse_cv_template, strip_latex_comments
 from matching.search_profile import SearchProfile
+from matching.tailoring_guardrails import (
+    GuardrailsError,
+    TailoringGuardrails,
+    check_guardrails_against_template,
+    parse_guardrails,
+)
 
 MAX_CV_BYTES = 2 * 1024 * 1024
 CV_BUCKET = "cv-artifacts"
@@ -209,12 +217,75 @@ def _rollback_activation(
     return succeeded
 
 
+def tailoring_setup(source: str) -> dict[str, Any]:
+    """Deterministic tailoring metadata for a base CV upload.
+
+    Malformed guardrails reject the upload so the owner can fix the block. A
+    CV outside the template contract is still accepted for matching; it just
+    cannot be tailored, and Profile lists why.
+    """
+
+    try:
+        guardrails = parse_guardrails(source)
+    except GuardrailsError as exc:
+        raise ValueError(str(exc)) from exc
+    try:
+        template = parse_cv_template(strip_latex_comments(source))
+    except CVTemplateError as exc:
+        template = None
+        contract_problems = exc.problems
+    else:
+        contract_problems = []
+    if guardrails is not None and template is not None:
+        problems = check_guardrails_against_template(guardrails, template)
+        if problems:
+            raise ValueError("The tailoring guardrails do not match this CV: " + "; ".join(problems))
+    return {
+        "guardrails": guardrails,
+        "contract": TEMPLATE_CONTRACT_VERSION if template is not None else None,
+        "contract_problems": contract_problems,
+    }
+
+
+def _carried_confirmation(old_rows: list[dict[str, Any]], guardrails: TailoringGuardrails | None) -> str | None:
+    """Keep the owner's confirmation when the replaced CV had the same guardrails."""
+
+    if guardrails is None:
+        return None
+    digest = guardrails.sha256()
+    for row in old_rows:
+        if row.get("tailoring_guardrails_sha256") == digest and row.get("tailoring_guardrails_confirmed_at"):
+            return str(row["tailoring_guardrails_confirmed_at"])
+    return None
+
+
+def confirm_tailoring_guardrails(client: SupabaseRestClient, *, user_id: str, cv_version_id: int, sha256: str) -> dict[str, Any]:
+    """Confirm exactly the guardrails the owner reviewed (matched by hash)."""
+
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise PersistenceError("Invalid guardrails hash.")
+    query = urlencode({
+        "id": f"eq.{cv_version_id}", "user_id": f"eq.{user_id}", "is_base": "eq.true",
+        "tailoring_guardrails_sha256": f"eq.{sha256}",
+    })
+    rows = client.json_request(
+        "PATCH", f"/rest/v1/cv_versions?{query}",
+        {"tailoring_guardrails_confirmed_at": datetime.now(UTC).isoformat()},
+        prefer="return=representation",
+    )
+    if not isinstance(rows, list) or len(rows) != 1 or str(rows[0].get("user_id")) != user_id:
+        raise PersistenceError("The guardrails changed or could not be confirmed; reload Profile and review them again.")
+    return rows[0]
+
+
 def save_and_parse_base_cv(
     client: SupabaseRestClient, *, user_id: str, filename: str, data: bytes,
     parser: Callable[..., CandidateProfile], model: str,
 ) -> dict[str, Any]:
     """Create an inactive CV generation and switch the active CV/profile only after parse succeeds."""
     source = validate_latex_upload(filename, data)
+    setup = tailoring_setup(source)
+    guardrails: TailoringGuardrails | None = setup["guardrails"]
     current_rows = client.list_base_cvs(user_id)
     active_cvs = [row for row in current_rows if row.get("is_active") is True]
     if len(active_cvs) > 1:
@@ -239,6 +310,10 @@ def save_and_parse_base_cv(
             "user_id": user_id, "label": safe_name, "file_path": path,
             "storage_bucket": CV_BUCKET, "is_base": True, "is_active": False,
             "notes": "Uploaded as an inactive base CV pending CandidateProfile parsing.",
+            "tailoring_guardrails": guardrails.model_dump(mode="json") if guardrails else None,
+            "tailoring_guardrails_sha256": guardrails.sha256() if guardrails else None,
+            "tailoring_guardrails_confirmed_at": _carried_confirmation(active_cvs, guardrails),
+            "cv_template_contract": setup["contract"],
         }, prefer="return=representation")
         if not isinstance(inserted, list) or len(inserted) != 1 or str(inserted[0].get("user_id")) != user_id:
             raise PersistenceError("The new CV version could not be verified as owned by the current user.")

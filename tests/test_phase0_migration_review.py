@@ -42,6 +42,7 @@ class Phase0MigrationReviewTests(unittest.TestCase):
             "20261105101602_fix_dashboard_ready_filter.sql",
             "20261106110502_preserve_handled_summaries_on_profile_change.sql",
             "20261127160000_dashboard_summary_algorithm_version_setting.sql",
+            "20261203120000_cv_tailoring_v5.sql",
             "20261203150000_duplicate_match_preserved_summaries.sql",
         ]
         self.assertEqual(actual, expected + later_migrations)

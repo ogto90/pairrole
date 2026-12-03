@@ -250,7 +250,10 @@ class SupabaseRestClient:
 
     def list_base_cvs(self, user_id: str) -> list[dict[str, Any]]:
         query = urlencode({
-            "select": "id,user_id,label,file_path,storage_bucket,is_base,is_active,created_at,notes",
+            "select": (
+                "id,user_id,label,file_path,storage_bucket,is_base,is_active,created_at,notes,"
+                "tailoring_guardrails,tailoring_guardrails_sha256,tailoring_guardrails_confirmed_at,cv_template_contract"
+            ),
             "user_id": f"eq.{user_id}",
             "is_base": "eq.true",
             "order": "created_at.desc,id.desc",

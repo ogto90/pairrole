@@ -226,3 +226,29 @@ def test_listing_already_applied_to_stays_out_of_ready_to_rate_after_profile_edi
     assert ready == "ids="
     assert flagged == "flag=40:pending"
     assert archive_after_decision.startswith("ids=") and "41" not in archive_after_decision[4:].split(",")
+
+
+def test_tailoring_columns_respect_base_and_tailored_scope(database):
+    sha = "a" * 64
+    # Guardrails belong to base CVs and need a matching hash before confirmation.
+    database.sql(f"""UPDATE public.cv_versions SET tailoring_guardrails='{{"version":1}}',
+        tailoring_guardrails_sha256='{sha}', tailoring_guardrails_confirmed_at=now(),
+        cv_template_contract='pairrole-cv-template v1' WHERE id=20""", role="service_role")
+    database.sql("UPDATE public.cv_versions SET tailoring_guardrails_sha256='not-a-hash' WHERE id=20",
+                 role="service_role", error="23514")
+    database.sql("UPDATE public.cv_versions SET tailoring_guardrails=NULL WHERE id=20",
+                 role="service_role", error="23514")
+    database.sql("UPDATE public.cv_versions SET tailoring_plan='{}' WHERE id=20",
+                 role="service_role", error="23514")
+    # Plans, reports and coverage belong to tailored CVs only, with fixed JSON shapes.
+    database.sql(f"""INSERT INTO public.cv_versions (id,user_id,job_id,label,file_path,is_base,source_cv_version_id,
+        tex_file_path,pdf_file_path,tailoring_plan,tailoring_report,tailoring_coverage) OVERRIDING SYSTEM VALUE
+        VALUES (22,'{USER_A}',10,'T','synthetic/t.pdf',false,20,'synthetic/t.tex','synthetic/t.pdf',
+        '{{}}','{{}}','[]')""", role="service_role")
+    database.sql("UPDATE public.cv_versions SET tailoring_coverage='{}' WHERE id=22",
+                 role="service_role", error="23514")
+    database.sql(f"UPDATE public.cv_versions SET tailoring_guardrails_sha256='{sha}', tailoring_guardrails='{{}}' WHERE id=22",
+                 role="service_role", error="23514")
+    database.sql("DELETE FROM public.cv_versions WHERE id=22", role="service_role")
+    database.sql("""UPDATE public.cv_versions SET tailoring_guardrails=NULL, tailoring_guardrails_sha256=NULL,
+        tailoring_guardrails_confirmed_at=NULL, cv_template_contract=NULL WHERE id=20""", role="service_role")
