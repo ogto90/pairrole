@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from html import escape
 
 from .cv_skills_latex import SECTION_HEADING_RE
+from .cv_template import latex_plain_text, read_command
 
 
 @dataclass(frozen=True)
@@ -51,26 +52,43 @@ class CVDiff:
 
 
 def _strip_latex(text: str) -> str:
-    value = re.sub(r"(?m)(?<!\\)%.*$", "", text)
-    value = re.sub(r"\\href\{[^{}]*\}\{([^{}]*)\}", r"\1", value)
-    value = re.sub(r"\\(?:begin|end)\{center\}", " ", value)
-    value = re.sub(r"\\\\(?:\[[^\]]*\])?", " ", value)
-    value = re.sub(r"\\[;,!:]", " ", value)
-    # Preserve command arguments for common formatting macros.
-    previous = None
-    while previous != value:
-        previous = value
-        value = re.sub(r"\\[A-Za-z@]+(?:\[[^]]*\])?\{([^{}]*)\}", r"\1", value)
-    value = re.sub(r"\\[A-Za-z@]+(?:\[[^]]*\])?", " ", value)
-    value = value.replace(r"\&", "&").replace(r"\%", "%").replace(r"\#", "#")
-    value = value.replace("~", " ")
-    value = re.sub(r"\s+", " ", value)
-    return value.strip(" \t{}")
+    return latex_plain_text(text).strip(" \t{}")
 
 
-def _arguments(command_text: str, count: int) -> list[str] | None:
-    values = re.findall(r"\{([^{}]*)\}", command_text)
-    return values[:count] if len(values) >= count else None
+_COMMAND_KINDS = (
+    # (command, brace-argument count, unit kind)
+    ("roleblock", 5, "role"),
+    ("projectblock", 4, "project"),
+    ("skillrow", 2, "skill"),
+    ("headline", 1, "headline"),
+    ("context", 1, "context"),
+    ("techline", 1, "tech"),
+)
+_COMMAND_START = re.compile(r"\\(" + "|".join(name for name, _, _ in _COMMAND_KINDS) + r")(?![A-Za-z@])")
+
+
+def _command_units(segment: str) -> list[tuple[int, int, str, str]]:
+    """Brace-aware matches of the template commands, as (start, end, kind, text)."""
+
+    found: list[tuple[int, int, str, str]] = []
+    for match in _COMMAND_START.finditer(segment):
+        name, count, kind = next(item for item in _COMMAND_KINDS if item[0] == match.group(1))
+        command = read_command(segment, match.start(), name, count)
+        if command is None:
+            continue
+        args = [_strip_latex(segment[start:end]) for start, end in command.args]
+        if kind == "role":
+            text = " — ".join(part for part in (args[0], args[2]) if part)
+            if args[4]:
+                text += f" ({args[4]})"
+        elif kind == "project":
+            text = " — ".join(part for part in (args[0], args[1]) if part)
+        elif kind == "skill":
+            text = f"{args[0]}: {args[1]}"
+        else:
+            text = args[0]
+        found.append((command.start, command.end, kind, text))
+    return found
 
 
 def _section_segments(source: str) -> list[tuple[str, str]]:
@@ -96,15 +114,9 @@ def extract_cv_units(source: str) -> tuple[CVTextUnit, ...]:
     units: list[CVTextUnit] = []
     order = 0
     for section, segment in _section_segments(source):
-        commands: list[tuple[int, int, str, str]] = []
-        patterns = (
-            (r"\\roleblock(?:\{[^{}]*\}){5}", "role"),
-            (r"\\skillrow(?:\{[^{}]*\}){2}", "skill"),
-            (r"\\item\s+.*?(?=\\item|\\end\{|$)", "bullet"),
-        )
-        for pattern, kind in patterns:
-            for match in re.finditer(pattern, segment, flags=re.DOTALL):
-                commands.append((match.start(), match.end(), kind, match.group(0)))
+        commands = _command_units(segment)
+        for match in re.finditer(r"\\item\s+.*?(?=\\item|\\end\{|$)", segment, flags=re.DOTALL):
+            commands.append((match.start(), match.end(), "bullet", match.group(0)))
         commands.sort(key=lambda item: item[0])
         occupied: list[tuple[int, int]] = []
         for start, end, kind, command_text in commands:
@@ -117,18 +129,12 @@ def extract_cv_units(source: str) -> tuple[CVTextUnit, ...]:
                 if "skill" in section.casefold():
                     kind = "skill"
             else:
-                args = _arguments(command_text, 5 if kind == "role" else 2)
-                if not args:
-                    continue
-                if kind == "role":
-                    text = " — ".join(part for part in (_strip_latex(args[0]), _strip_latex(args[2])) if part)
-                else:
-                    text = f"{_strip_latex(args[0])}: {_strip_latex(args[1])}"
+                text = command_text
             if text:
                 units.append(CVTextUnit(section, text, kind, order))
                 order += 1
         remainder = segment
-        for start, end, _, _ in reversed(commands):
+        for start, end in sorted(occupied, reverse=True):
             remainder = remainder[:start] + " " + remainder[end:]
         for paragraph in re.split(r"\n\s*\n|\\par", remainder):
             text = _strip_latex(paragraph)

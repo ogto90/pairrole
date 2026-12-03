@@ -1,0 +1,112 @@
+% >>> pairrole-tailoring-guardrails v1
+% version = 1
+% spelling = "en-US"
+% page_limit = 1
+% editable_headline_lines = [2]
+% locked_text = ["First security hire at Example Corp."]
+%
+% [[do_not_claim]]
+% id = "people-management"
+% claim = "People management or direct reports."
+% patterns = ['(?i)\bdirect reports?\b', '(?i)\b(led|managed) (a|the) team\b']
+% except_sections = []
+%
+% [[do_not_claim]]
+% id = "cissp"
+% claim = "Holding the CISSP certification."
+% patterns = ['(?i)\bCISSP\b']
+% except_sections = ["CERTIFICATIONS"]
+%
+% [[fact]]
+% id = "f-scope"
+% role = "Example Corp"
+% text = "The scanning covers three teams with about 20 engineers."
+%
+% [[fact]]
+% id = "f-stack"
+% text = "Most product services run on Linux and PostgreSQL."
+%
+% [[bank]]
+% id = "b-iam"
+% role = "Example Corp"
+% text = "Managed MFA and access reviews on owned security platforms."
+%
+% [[bank]]
+% id = "b-ctf"
+% role = "Lab Scanner"
+% text = "Wrote parsers for SARIF results from two scanners."
+%
+% [[alt_headline]]
+% id = "ah-product"
+% use_when = "Product security roles"
+% lines = ["SECURITY ENGINEER | PRODUCT SECURITY", "THREAT MODELING | SECURE SDLC"]
+%
+% [[alt_summary]]
+% id = "as-vuln"
+% use_when = "Vulnerability management roles"
+% text = "Security engineer focused on vulnerability management. First security hire at Example Corp."
+% <<< pairrole-tailoring-guardrails
+% A private note that must never reach the model or the tailored artifact.
+\documentclass[10pt]{article}
+\usepackage[margin=1.5cm]{geometry}
+\usepackage[hidelinks]{hyperref}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\newcommand{\NameStyle}[1]{{\Large\bfseries #1}\par}
+\newcommand{\headline}[1]{{\small #1}\par}
+\newcommand{\sep}{\enspace|\enspace}
+\newcommand{\cvsection}[1]{\medskip{\bfseries #1}\par\smallskip}
+\newcommand{\roleblock}[5]{{\bfseries #1} \hfill #2\par #3, #4\ifx&#5&\else\ (#5)\fi\par}
+\newcommand{\context}[1]{{\itshape #1}\par}
+\newcommand{\projectblock}[4]{{\bfseries #1} -- #2 \hfill \href{#3}{#4}\par}
+\newcommand{\techline}[1]{{\itshape #1}\par}
+\newcommand{\skillrow}[2]{{\bfseries #1:} #2\par}
+\newenvironment{cvitems}{\begin{itemize}\setlength{\itemsep}{0pt}}{\end{itemize}}
+\begin{document}
+\begin{center}
+  \NameStyle{EXAMPLE CANDIDATE}
+  \headline{SECURITY ENGINEER\sep APPLICATION SECURITY}
+  \headline{SECURE SDLC\sep VULNERABILITY MANAGEMENT}
+  {\href{mailto:candidate@example.com}{candidate@example.com} \sep Example City} % trailing private note
+\par\end{center}
+
+\cvsection{SUMMARY}
+Security engineer with 8+ years in software companies. First security hire at Example Corp. Built SAST, SCA and vulnerability management for three product teams.\par
+
+\cvsection{PROFESSIONAL EXPERIENCE}
+\roleblock{Security Engineer}{Jan 2021--Present}{Example Corp}{Remote}{promoted from Analyst, Jan 2023}
+\context{Software vendor, about 100 employees.}
+\begin{cvitems}
+  \item Introduced SAST and SCA for three product teams in GitHub Actions.
+  \item Ran threat modeling sessions for new payment features with product engineers.
+  \item Support incident response for production security alerts \& triage of 1,450 findings.
+  \item Wrote internal secure coding guidance for Python and TypeScript services.
+\end{cvitems}
+
+\roleblock{Security Analyst}{Mar 2017--Dec 2020}{Sample Systems GmbH}{Example City}{}
+\begin{cvitems}
+  \item Ran DAST scans with OWASP ZAP against customer-facing web applications.
+  \item Triaged vulnerability reports from external researchers within 48 hours.
+\end{cvitems}
+
+\cvsection{PROJECTS}
+\projectblock{Lab Scanner}{personal project}{https://example.com/lab-scanner}{example.com/lab-scanner}
+\techline{Python, SARIF, Docker}
+\begin{cvitems}
+  \item Built a scanner wrapper that normalises results into one report.
+\end{cvitems}
+
+\cvsection{SKILLS}
+\skillrow{Application security}{Secure SDLC, SAST, SCA, threat modeling, DAST}
+\skillrow{Tooling}{GitHub Actions, OWASP ZAP, Docker}
+\skillrow{Languages}{Python, TypeScript, SQL}
+
+\cvsection{CERTIFICATIONS}
+Example Security Fundamentals (2022)\par
+
+\cvsection{EDUCATION}
+BSc Computer Science, Example University, 2016\par
+
+\cvsection{LANGUAGES}
+English (fluent), German (native)\par
+\end{document}
