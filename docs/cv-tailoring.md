@@ -1,0 +1,105 @@
+# CV tailoring
+
+[Project overview](../README.md) · [Security overview](security-threat-model.md) · [Document operations](cv-artifact-safety.md)
+
+PairRole tailors the owner's base CV for one job at a time (`tailored_cv_v5`). The AI model never writes LaTeX. It returns a typed **tailoring plan**: which bullets to move, which units to rewrite and why, and how well the CV covers the job's requirements. Deterministic code checks the plan against the candidate's evidence and rules, then applies it to the owner's own template. Text outside the editable parts of the CV is copied byte for byte.
+
+Truthfulness comes first. A plan that adds a number, tool, title or ownership claim that its cited evidence does not state is rejected, even if it would match the job better.
+
+## Template contract (`pairrole-cv-template v1`)
+
+A base CV can be tailored only if it follows this contract. Other CVs still work for matching, and Profile lists the constructs that stop them from being tailored. There is no fallback that regenerates the whole document.
+
+| Construct | Tailoring |
+| --- | --- |
+| Preamble (before `\begin{document}`) | Locked |
+| `\NameStyle{…}` and the contact line in the `center` header | Locked |
+| `\headline{…}` lines, consecutive, items separated by `\sep` | Locked unless listed in `editable_headline_lines`; an approved alternative headline can replace all lines |
+| `\cvsection{TITLE}` headings and their order | Locked |
+| The paragraph in the `SUMMARY` section | Editable (plain text plus simple inline formatting) |
+| `\roleblock{title}{dates}{employer}{location}{note}` with an optional `\context{…}` | Locked; role order is locked |
+| `\projectblock{name}{subtitle}{url}{link text}` with an optional `\techline{…}` | Locked |
+| One `\begin{cvitems} \item … \end{cvitems}` list after each role or project | Bullets can be reordered, rewritten, removed, or added from the bullet bank |
+| `\skillrow{Category}{entry, entry, …}` | Rows and entries can be reordered; entries are removed only to fit the page limit; never added |
+| Any other section (certifications, education, languages, …) | Locked |
+
+Units get deterministic ids: `headline.1`, `summary`, `role.<employer-slug>.b01`, `project.<name-slug>.b01`, `skills.r01` (entries `skills.r01.e01` for trimming), and `locked.*` for everything else. A second role at the same employer gets the suffix `-2`.
+
+## Guardrails
+
+The owner's tailoring rules live in a LaTeX comment block in the base CV, written as TOML. PairRole parses it deterministically, never with a model. The example below is synthetic:
+
+```latex
+% >>> pairrole-tailoring-guardrails v1
+% version = 1
+% spelling = "en-US"          # or "en-GB"
+% page_limit = 1              # 1–4
+% editable_headline_lines = [2]
+% locked_text = ["First security hire at Example Corp."]
+%
+% [[do_not_claim]]
+% id = "people-management"
+% claim = "People management or direct reports."
+% patterns = ['(?i)\bdirect reports?\b', '(?i)\b(led|managed) (a|the) team\b']
+% except_sections = []
+%
+% [[fact]]                    # evidence the model may cite; need not appear in the CV
+% id = "f-scope"
+% role = "Example Corp"
+% text = "The scanning covers three teams with about 20 engineers."
+%
+% [[bank]]                    # confirmed bullets left out of the base CV
+% id = "b-iam"
+% role = "Example Corp"       # must match exactly one role employer or project name
+% text = "Managed MFA and access reviews on owned security platforms."
+%
+% [[alt_headline]]
+% id = "ah-product"
+% use_when = "Product security roles"
+% lines = ["SECURITY ENGINEER | PRODUCT SECURITY", "THREAT MODELING | SECURE SDLC"]
+%
+% [[alt_summary]]
+% id = "as-vuln"
+% use_when = "Vulnerability management roles"
+% text = "… First security hire at Example Corp."
+% <<< pairrole-tailoring-guardrails
+```
+
+- **Validation.** Unknown keys, TOML errors, duplicate ids, regexes that do not compile, a bank `role` that matches no container, a `locked_text` entry missing from the CV, and a `do_not_claim` pattern that already matches the CV all reject the upload with a clear message.
+- **Trust.** The CV file is untrusted. After upload, Profile shows every rule. Tailoring stays disabled until the owner clicks **Confirm guardrails**. The confirmed JSON, its SHA-256 and the confirmation time are stored with the base CV version. A new upload with an identical block keeps the confirmation; any change resets it.
+- **No block.** Tailoring runs with defaults: no locked text, no do-not-claim rules, no bank or facts, no spelling rule, and the base CV's compiled page count as the page limit.
+- **Privacy.** Every full-line comment, including this block, and the text of every trailing comment is removed before the CV reaches the CV parser or the tailoring model, and before the tailored `.tex` is written. The model receives guardrails only in its own `<guardrails>` input, without the regexes.
+
+## Pipeline
+
+1. Parse the comment-stripped base CV into units, and load the confirmed guardrails.
+2. Send one request with `<cv_units>`, `<facts>`, `<bullet_bank>`, `<guardrails>`, `<candidate_profile>` and `<job>` (title and description only). The system prompt (`TAILORING_PLAN_PROMPT`) is profession-neutral; candidate-specific rules come only from guardrails.
+3. Check the plan with guards G1–G10, render it, and check the rendered document.
+4. If any guard fails, retry once. The retry sends the rejected plan and the violation list (rule, unit id, short message; never job-description text). A second failure saves nothing and writes private diagnostics.
+5. Compile in the sandbox and read the page count from the TeX log. While the CV is over the page limit, remove the next unit in the plan's `trim_order`, up to six compiles. Trimming skips locked units, any unit whose removal would empty a role, project or skill row, units that contain locked text, and (while other candidates remain) units cited for hard or core requirements.
+6. Save the PDF, the `.tex`, the accepted plan, the guard report and the coverage with a new tailored `cv_versions` row.
+
+| Guard | Rejects |
+| --- | --- |
+| G1 Plan integrity | Unknown or duplicate ids; edits to locked units; incomplete reorders; bank bullets in the wrong container; an alternative and an edit for the same headline or summary; rewrites without evidence; empty roles or projects |
+| G2 Locked content | Any change to the preamble or locked spans; skill categories changed or entries added; a `locked_text` string that is no longer present verbatim |
+| G3 Numbers | A number (digits, ranges, `10+`, `%`, years or number words) that the cited evidence does not state |
+| G4 Terms | Acronyms, product names and other term-like tokens that are not in the cited evidence; a term found only in the job description is always rejected |
+| G5 Claim strength | Ownership or leadership verbs (`led`, `owned`, `managed`, `architected`, …) whose stem is not in the cited evidence |
+| G6 Do-not-claim | Any guardrails pattern in new text, and in the final document outside `except_sections` |
+| G7 Spelling | British spellings under `en-US` and American spellings under `en-GB`, unless the cited evidence uses the word |
+| G8 Length | Bullets over the larger of 115% of their longest evidence or the original plus 20 characters; summaries over 110%; headline lines over 90 characters or no longer uppercase |
+| G9 Leakage | Evidence-level wording, guardrail claim text, internal ids, input tag names, and URLs not in the base CV |
+| G10 Text safety | Control characters, line breaks, LaTeX/Markdown/HTML markup and over-long fields |
+
+Warnings do not block a result. They appear when more than 40% of editable units change, when a hard or core requirement is a gap, and when trimming was applied.
+
+Approved alternatives and verbatim bank bullets are owner-written, so the evidence guards (G3–G5, G7–G10) do not apply to them. Do-not-claim rules and locked-content checks still do.
+
+## Review
+
+The CV diff view shows the model's reading of the role, every change with its before and after text, requirement and reason, the requirement coverage (`evidenced`, `surfaced`, `underemphasized` or `gap`), and the checks: guard results, page count, trims and the changed-unit ratio. Tailored CVs from `tailored_cv_v4` stay readable and downloadable with the text comparison only. They are never reused as v5 results.
+
+## Limits
+
+The guards limit what a misleading model or an injected job description can add to a CV. They do not prove that the base CV, facts or bank are true, and they cannot detect every paraphrase that changes a claim's meaning. Review each tailored CV before sending it.
