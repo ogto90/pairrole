@@ -103,7 +103,7 @@ def group_company_jobs(jobs: Iterable[DashboardJob]) -> list[tuple[str, list[Das
 
 
 def _fetch_company_jobs(client: SupabaseRestClient, user_id: str, name: str) -> list[DashboardJob]:
-    from .dashboard import _dashboard_job_overrides
+    from .dashboard_context import _dashboard_job_overrides
     from .dashboard_summary import fetch_dashboard_page
 
     found: dict[int, DashboardJob] = {}

@@ -15,19 +15,25 @@ from matching.candidate_profile_persistence import (
     supabase_card_revision,
     supabase_data_revision,
 )
+from ui.css import inject_css
 from ui.cv_diff import render_cv_diff
 from ui.dashboard import (
-    _load_gap_analytics_data_cached,
-    _reconcile_dashboard_overrides,
-    get_dashboard_context_snapshot,
-    get_dashboard_jobs_snapshot,
+    build_server_page_filters,
     render_applications,
     render_dashboard,
-    render_gap_analytics_page,
-    run_auto_rejection_check,
+)
+from ui.dashboard_context import (
+    get_dashboard_context_snapshot,
+    get_dashboard_jobs_snapshot,
+    reconcile_dashboard_overrides,
     save_dashboard_context_snapshot,
 )
-from ui.dashboard_summary import bounded_dashboard_enabled, fetch_dashboard_page, server_view_for_dashboard_status
+from ui.dashboard_lifecycle import run_auto_rejection_check
+from ui.dashboard_summary import bounded_dashboard_enabled, fetch_dashboard_page
+from ui.gap_analytics import (
+    load_gap_analytics_data_cached,
+    render_gap_analytics_page,
+)
 from ui.manual_jd import load_manual_job_context
 from ui.manual_job import create_and_rate_manual_job
 from ui.page_loading import PENDING, load_positions, loading_notice, page_data
@@ -51,41 +57,7 @@ def _dashboard_summary_activation_setting() -> str:
 def _app_styles() -> None:
     """Style app-level navigation before Streamlit creates the tab widgets."""
 
-    st.markdown(
-        """
-        <style>
-        .stTabs {
-            margin-top: 1.35rem;
-            margin-bottom: 0.9rem;
-        }
-        .stTabs [data-baseweb="tab-list"] {
-            gap: 0.35rem;
-            border-bottom: 1px solid #2b3040;
-        }
-        .stTabs [data-baseweb="tab"] {
-            color: #a8afbd !important;
-            background: transparent !important;
-            border-radius: 8px 8px 0 0;
-            padding: 0.65rem 1rem;
-        }
-        .stTabs [data-baseweb="tab"] p,
-        .stTabs [data-baseweb="tab"] span {
-            color: #a8afbd !important;
-            font-weight: 650;
-        }
-        .stTabs [data-baseweb="tab"][aria-selected="true"],
-        .stTabs [data-baseweb="tab"][aria-selected="true"] p,
-        .stTabs [data-baseweb="tab"][aria-selected="true"] span {
-            color: #f3f4f6 !important;
-        }
-        .stTabs [data-baseweb="tab-highlight"] {
-            background: #6c5ce7 !important;
-            height: 3px;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+    inject_css("app.css")
 
 
 def main() -> None:
@@ -130,7 +102,7 @@ def main() -> None:
         if page == "Gap analytics":
             key = (url, user_id, "Gap analytics")
             revision = (supabase_data_revision(), supabase_card_revision())
-            if page_data(key, revision, _load_gap_analytics_data_cached, client, user_id, url, revision) is PENDING:
+            if page_data(key, revision, load_gap_analytics_data_cached, client, user_id, url, revision) is PENDING:
                 st.title("Gap analytics")
                 loading_notice(key, revision)
                 return
@@ -164,57 +136,7 @@ def main() -> None:
         page_info = None
         summary_enabled = bounded_dashboard_enabled(_dashboard_summary_activation_setting())
         if page in {"Jobs", "Applications"} and summary_enabled:
-            from ui.dashboard import _initialize_dashboard_status
-
-            if "dashboard_section" not in st.session_state:
-                st.session_state["dashboard_section"] = "Jobs"
-            section = st.session_state.get("dashboard_section", "Jobs")
-            if page == "Jobs" and section == "Jobs":
-                _initialize_dashboard_status()
-                dashboard_status = st.session_state.get("dashboard_status", "Needs attention")
-                # Must match the filters the dashboard body requests, or the body
-                # discards this page and fetches it again.
-                filters = {
-                    "view": server_view_for_dashboard_status(dashboard_status),
-                    "score_state": "Ready to rate" if dashboard_status == "Ready to rate" else "All",
-                    "search": st.session_state.get("dashboard_search", ""),
-                    "archive_category": "All",
-                    "work_model": "All",
-                    "page": st.session_state.get("dashboard_page", 1),
-                    "failed_fingerprints": dict(st.session_state.get("fit_failed_fingerprints", {})),
-                }
-            elif page == "Jobs":
-                filters = {
-                    "view": "Archive", "score_state": "All",
-                    "search": st.session_state.get("archive_search", ""),
-                    "archive_category": st.session_state.get("archive_category_filter", "All"),
-                    "work_model": "All", "page": st.session_state.get("archive_page", 1),
-                    "failed_fingerprints": dict(st.session_state.get("fit_failed_fingerprints", {})),
-                }
-            else:
-                stage = st.session_state.get("application_stage_filter", "Active")
-                app_view = {
-                    "Active": "Active applications", "All applications": "Applications",
-                    "Applied": "Applied", "Interview": "Interview", "Offer": "Offer", "Closed": "Closed",
-                }.get(stage, "Active applications")
-                filters = {
-                    "view": app_view, "score_state": "All",
-                    "search": st.session_state.get("applications_search", ""),
-                    "archive_category": "All", "work_model": "All",
-                    "page": st.session_state.get("applications_page", 1),
-                    "failed_fingerprints": dict(st.session_state.get("fit_failed_fingerprints", {})),
-                }
-            filters["pending_page"] = st.session_state.get("dashboard_summary_pending_page", 1)
-            signature = tuple((key, str(value)) for key, value in sorted(filters.items())
-                              if key not in {"page", "pending_page", "failed_fingerprints"})
-            signature_key = f"dashboard_server_page_signature_{page}_{section}"
-            if st.session_state.get(signature_key) != signature:
-                st.session_state[signature_key] = signature
-                page_key = "archive_page" if page == "Jobs" and section == "Archive" else (
-                    "applications_page" if page == "Applications" else "dashboard_page"
-                )
-                st.session_state[page_key] = 1
-                filters["page"] = 1
+            filters = build_server_page_filters(page)
             # Fail closed: when explicitly enabled, RPC errors are shown; there
             # is no silent fallback to loading all historical rows.
             with st.spinner("Loading listings…", show_time=False):
@@ -241,7 +163,7 @@ def main() -> None:
                     return
                 context, flags, change_cursor = context
                 st.session_state.update(flags)
-                _reconcile_dashboard_overrides(user_id, {job.id for job in context[0]})
+                reconcile_dashboard_overrides(user_id, {job.id for job in context[0]})
                 save_dashboard_context_snapshot(user_id, context, change_cursor=change_cursor)
             jobs, active_profile_id, user_id, cv_version_id, storage_bucket = context
     except PersistenceError as exc:
@@ -278,7 +200,7 @@ def _clear_manual_job_form() -> None:
 def _render_added_job_result(user_id: str, result: dict) -> None:
     st.success(f"Job added · AI Fit {result['fit_score']}")
     if st.button("View job in Jobs", key="view-added-manual-job", type="primary"):
-        from ui.dashboard import refresh_dashboard_data
+        from ui.dashboard_context import refresh_dashboard_data
 
         refresh_dashboard_data(user_id)
         st.session_state["_pending_app_page"] = "Jobs"

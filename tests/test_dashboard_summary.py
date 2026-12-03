@@ -3,7 +3,10 @@ from dataclasses import fields, replace
 
 import pytest
 
+import ui.dashboard_cards as dashboard_cards
+import ui.dashboard_context as dashboard_context
 from matching.candidate_profile_persistence import PersistenceError
+from tests.dashboard_patching import patch_dashboard
 from ui.dashboard_data import (
     DashboardJob,
     filter_dashboard_jobs,
@@ -278,7 +281,6 @@ def test_page_response_rows_remain_bounded_as_history_grows(dataset_size):
 
 
 def test_summary_builder_retries_stale_writes_and_publishes_only_validated_batch(monkeypatch):
-    import ui.dashboard as dashboard
     import ui.dashboard_summary as summary
 
     job = _job(7)
@@ -305,7 +307,7 @@ def test_summary_builder_retries_stale_writes_and_publishes_only_validated_batch
         raise AssertionError(name)
 
     monkeypatch.setattr(summary, "_rpc", fake_rpc)
-    monkeypatch.setattr(dashboard, "_load_dashboard_context_rows",
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows",
                         lambda *_args, **_kwargs: ([job], 13, "user-1", 12, "cv-artifacts"))
     result = build_dashboard_summaries(object(), user_id="user-1", max_batches=2)
     assert result == {"batches": 1, "saved": 1, "stale": 0, "remaining": False}
@@ -317,7 +319,6 @@ def test_summary_builder_retries_stale_writes_and_publishes_only_validated_batch
 
 
 def test_summary_builder_can_resume_after_inputs_change_mid_build(monkeypatch):
-    import ui.dashboard as dashboard
     import ui.dashboard_summary as summary
 
     job = _job(9)
@@ -343,7 +344,7 @@ def test_summary_builder_can_resume_after_inputs_change_mid_build(monkeypatch):
         raise AssertionError(name)
 
     monkeypatch.setattr(summary, "_rpc", fake_rpc)
-    monkeypatch.setattr(dashboard, "_load_dashboard_context_rows",
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows",
                         lambda *_args, **_kwargs: ([job], 13, "user-1", 12, "cv-artifacts"))
 
     first = summary.build_dashboard_summaries(object(), user_id="user-1", max_batches=1)
@@ -354,7 +355,6 @@ def test_summary_builder_can_resume_after_inputs_change_mid_build(monkeypatch):
 
 
 def test_summary_builder_can_rebuild_exactly_one_requested_job(monkeypatch):
-    import ui.dashboard as dashboard
     import ui.dashboard_summary as summary
 
     job = _job(23)
@@ -377,8 +377,7 @@ def test_summary_builder_can_rebuild_exactly_one_requested_job(monkeypatch):
         raise AssertionError(name)
 
     monkeypatch.setattr(summary, "_rpc", fake_rpc)
-    monkeypatch.setattr(
-        dashboard, "_load_dashboard_context_rows",
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows",
         lambda *_args, **_kwargs: ([job], 13, "user-1", 12, "cv-artifacts"),
     )
     assert build_dashboard_summaries(object(), user_id="user-1", target_job_id=23) == {
@@ -391,7 +390,6 @@ def test_summary_builder_can_rebuild_exactly_one_requested_job(monkeypatch):
 
 
 def test_summary_builder_prioritizes_discovery_ids_in_bounded_batches(monkeypatch):
-    import ui.dashboard as dashboard
     import ui.dashboard_summary as summary
 
     jobs = [_job(8), _job(12)]
@@ -417,8 +415,7 @@ def test_summary_builder_prioritizes_discovery_ids_in_bounded_batches(monkeypatc
         raise AssertionError(name)
 
     monkeypatch.setattr(summary, "_rpc", fake_rpc)
-    monkeypatch.setattr(
-        dashboard, "_load_dashboard_context_rows",
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows",
         lambda *_args, **_kwargs: (jobs, 13, "user-1", 12, "cv-artifacts"),
     )
 
@@ -521,9 +518,9 @@ def test_summary_recovery_starts_without_a_batch_cap(monkeypatch):
             submitted.update(function=function, client=client, kwargs=kwargs)
             return Future()
 
-    monkeypatch.setattr(dashboard, "st", type("Streamlit", (), {"session_state": {}})())
-    monkeypatch.setattr(dashboard, "_SUMMARY_REFRESH_EXECUTOR", Executor())
-    dashboard._SUMMARY_REFRESH_FUTURES.clear()
+    patch_dashboard(monkeypatch, "st", type("Streamlit", (), {"session_state": {}})())
+    patch_dashboard(monkeypatch, "_SUMMARY_REFRESH_EXECUTOR", Executor())
+    dashboard_context._SUMMARY_REFRESH_FUTURES.clear()
     client = type("Client", (), {"base_url": "https://example.supabase.co"})()
 
     dashboard._ensure_dashboard_summary_refresh(client, user_id="user-1")
@@ -604,7 +601,6 @@ def test_known_preference_mismatches_are_not_requeued_for_needs_attention():
 def test_stale_handled_rows_only_block_apply_and_duplicate_decisions(monkeypatch):
     from types import SimpleNamespace
 
-    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self): return self
@@ -618,8 +614,8 @@ def test_stale_handled_rows_only_block_apply_and_duplicate_decisions(monkeypatch
         container=lambda **_kwargs: Column(),
         caption=lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(dashboard, "st", fake_st)
-    dashboard._render_lifecycle_actions(
+    patch_dashboard(monkeypatch, "st", fake_st)
+    dashboard_cards._render_lifecycle_actions(
         _job(42), object(), user_id="user-1", cv_version_id=3, active_profile_id=7,
         failed_fingerprints={}, disabled=False, application_action_blocked=True,
     )
@@ -631,7 +627,6 @@ def test_stale_handled_rows_only_block_apply_and_duplicate_decisions(monkeypatch
 def test_ready_summary_card_shows_rating_action_and_disables_apply(monkeypatch):
     from types import SimpleNamespace
 
-    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self): return self
@@ -645,12 +640,12 @@ def test_ready_summary_card_shows_rating_action_and_disables_apply(monkeypatch):
         container=lambda **_kwargs: Column(),
         caption=lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(dashboard, "st", fake_st)
+    patch_dashboard(monkeypatch, "st", fake_st)
     compact_ready_job = replace(
         _job(42), description=None, description_kind="full", description_available=True,
     )
 
-    dashboard._render_lifecycle_actions(
+    dashboard_cards._render_lifecycle_actions(
         compact_ready_job, object(), user_id="user-1", cv_version_id=3,
         active_profile_id=7, failed_fingerprints={}, disabled=False,
     )
@@ -662,7 +657,6 @@ def test_ready_summary_card_shows_rating_action_and_disables_apply(monkeypatch):
 def test_historical_rating_can_be_replaced_and_apply_is_hidden_until_cv_exists(monkeypatch):
     from types import SimpleNamespace
 
-    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self): return self
@@ -676,14 +670,14 @@ def test_historical_rating_can_be_replaced_and_apply_is_hidden_until_cv_exists(m
         container=lambda **_kwargs: Column(),
         caption=lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(dashboard, "st", fake_st)
+    patch_dashboard(monkeypatch, "st", fake_st)
     historical = _job(
         43, historical_fit_score=44, previous_profile_rating=True,
         description="Full JD", description_kind="full", fit_score=None,
         fit_assessment_id=None,
     )
 
-    dashboard._render_lifecycle_actions(
+    dashboard_cards._render_lifecycle_actions(
         historical, object(), user_id="user-1", cv_version_id=3,
         active_profile_id=7, failed_fingerprints={}, disabled=False,
     )

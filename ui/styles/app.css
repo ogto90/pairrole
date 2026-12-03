@@ -1,0 +1,28 @@
+.stTabs {
+    margin-top: 1.35rem;
+    margin-bottom: 0.9rem;
+}
+.stTabs [data-baseweb="tab-list"] {
+    gap: 0.35rem;
+    border-bottom: 1px solid #2b3040;
+}
+.stTabs [data-baseweb="tab"] {
+    color: #a8afbd !important;
+    background: transparent !important;
+    border-radius: 8px 8px 0 0;
+    padding: 0.65rem 1rem;
+}
+.stTabs [data-baseweb="tab"] p,
+.stTabs [data-baseweb="tab"] span {
+    color: #a8afbd !important;
+    font-weight: 650;
+}
+.stTabs [data-baseweb="tab"][aria-selected="true"],
+.stTabs [data-baseweb="tab"][aria-selected="true"] p,
+.stTabs [data-baseweb="tab"][aria-selected="true"] span {
+    color: #f3f4f6 !important;
+}
+.stTabs [data-baseweb="tab-highlight"] {
+    background: #6c5ce7 !important;
+    height: 3px;
+}

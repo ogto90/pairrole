@@ -5,32 +5,44 @@ from types import SimpleNamespace
 import pytest
 
 import ui.dashboard as dashboard
+import ui.dashboard_bulk as dashboard_bulk
+import ui.dashboard_cards as dashboard_cards
+import ui.dashboard_context as dashboard_context
+import ui.dashboard_lifecycle as dashboard_lifecycle
+import ui.dashboard_verification as dashboard_verification
 from matching.candidate_profile_persistence import PersistenceError
-from ui.dashboard import (
-    _dashboard_job_overrides,
-    _get_all_job_rows,
-    _initialize_dashboard_status,
-    _mark_applied_and_notify,
-    _open_active_applications,
-    _poll_bulk_archive_task,
-    _retry_rating,
-    archive_job,
-    archive_jobs,
-    mark_applied,
+from tests.dashboard_patching import patch_dashboard
+from ui.dashboard import initialize_dashboard_status
+from ui.dashboard_bulk import (
     pending_retry_cohorts,
     rate_jobs,
     run_pending_evidence_retry,
+    start_bulk_rating,
+)
+from ui.dashboard_cards import _retry_rating
+from ui.dashboard_context import (
+    _dashboard_job_overrides,
+    _get_all_job_rows,
+    sync_dashboard_context,
+)
+from ui.dashboard_data import DashboardJob, can_retry_pending_evidence
+from ui.dashboard_lifecycle import (
+    _mark_applied_and_notify,
+    _open_active_applications,
+    _poll_bulk_archive_task,
+    archive_job,
+    archive_jobs,
+    mark_applied,
+    start_bulk_archive,
+)
+from ui.dashboard_verification import (
     save_listing_url,
     save_manual_language_status,
     save_manual_location_status,
     save_manual_verification,
     save_manual_work_model,
-    start_bulk_archive,
-    start_bulk_rating,
-    sync_dashboard_context,
     validate_listing_url,
 )
-from ui.dashboard_data import DashboardJob, can_retry_pending_evidence
 
 
 class FakeClient:
@@ -100,15 +112,15 @@ def test_incremental_dashboard_sync_replaces_only_changed_cards(monkeypatch):
         "dashboard_jobs_snapshot_by_user": {"user-1": context[0]},
         "dashboard_change_cursor_by_user": {"user-1": "2026-10-01T00:00:00+00:00"},
     }
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
 
     def changed_rows(_client, table, _params):
         if table == "jobs":
             return [{"job_id": 2}]
         return []
 
-    monkeypatch.setattr(dashboard, "_get_rows", changed_rows)
-    monkeypatch.setattr(dashboard, "_load_dashboard_context_rows", lambda *_args, **_kwargs: ([changed_after], 10, "user-1", 20, "cv-artifacts"))
+    patch_dashboard(monkeypatch, "_get_rows", changed_rows)
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows", lambda *_args, **_kwargs: ([changed_after], 10, "user-1", 20, "cv-artifacts"))
     client = SimpleNamespace(
         resolve_active_base_cv=lambda _user_id: SimpleNamespace(id=20),
         list_profiles=lambda _user_id, _cv_id: [{"id": 10, "is_active": True}],
@@ -129,9 +141,9 @@ def test_incremental_dashboard_sync_keeps_snapshot_when_nothing_changed(monkeypa
         "dashboard_jobs_snapshot_by_user": {"user-1": context[0]},
         "dashboard_change_cursor_by_user": {"user-1": "2026-10-01T00:00:00+00:00"},
     }
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
-    monkeypatch.setattr(dashboard, "_get_rows", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(dashboard, "_load_dashboard_context_rows", lambda *_args, **_kwargs: pytest.fail("No delta expected"))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "_get_rows", lambda *_args, **_kwargs: [])
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows", lambda *_args, **_kwargs: pytest.fail("No delta expected"))
     client = SimpleNamespace(
         resolve_active_base_cv=lambda _user_id: SimpleNamespace(id=20),
         list_profiles=lambda _user_id, _cv_id: [{"id": 10, "is_active": True}],
@@ -147,63 +159,62 @@ def test_dashboard_context_cache_reuses_same_user_and_separates_users(monkeypatc
         calls.append(user_id)
         return ([user_id], None, user_id, 1, "bucket")
 
-    monkeypatch.setattr(dashboard, "_load_dashboard_context_uncached", load)
-    dashboard._load_dashboard_context_cached.clear()
+    patch_dashboard(monkeypatch, "_load_dashboard_context_uncached", load)
+    dashboard_context._load_dashboard_context_cached.clear()
     client = SimpleNamespace(base_url="https://project.supabase.co")
 
-    first = dashboard._load_dashboard_context_cached(client, "user-a", client.base_url, 100)
-    cached = dashboard._load_dashboard_context_cached(client, "user-a", client.base_url, 100)
-    other_user = dashboard._load_dashboard_context_cached(client, "user-b", client.base_url, 100)
-    refreshed = dashboard._load_dashboard_context_cached(client, "user-a", client.base_url, 101)
+    first = dashboard_context._load_dashboard_context_cached(client, "user-a", client.base_url, 100)
+    cached = dashboard_context._load_dashboard_context_cached(client, "user-a", client.base_url, 100)
+    other_user = dashboard_context._load_dashboard_context_cached(client, "user-b", client.base_url, 100)
+    refreshed = dashboard_context._load_dashboard_context_cached(client, "user-a", client.base_url, 101)
 
     assert first == cached
     assert other_user[2] == "user-b"
     assert refreshed[2] == "user-a"
     assert calls == ["user-a", "user-b", "user-a"]
-    dashboard._load_dashboard_context_cached.clear()
+    dashboard_context._load_dashboard_context_cached.clear()
 
 
 def test_dashboard_context_cache_round_trips_jobs_as_plain_data(monkeypatch):
     job = _dashboard_job(42, "Security Engineer")
-    monkeypatch.setattr(dashboard, "_load_dashboard_context_uncached", lambda *_args: ([job], 8, "user-1", 9, "bucket"))
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state={}))
-    monkeypatch.setattr(dashboard, "supabase_data_revision", lambda: 0)
-    monkeypatch.setattr(dashboard, "supabase_card_revision", lambda: 0)
-    dashboard._load_dashboard_context_cached.clear()
+    patch_dashboard(monkeypatch, "_load_dashboard_context_uncached", lambda *_args: ([job], 8, "user-1", 9, "bucket"))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state={}))
+    patch_dashboard(monkeypatch, "supabase_data_revision", lambda: 0)
+    patch_dashboard(monkeypatch, "supabase_card_revision", lambda: 0)
+    dashboard_context._load_dashboard_context_cached.clear()
     client = SimpleNamespace(base_url="https://project.supabase.co")
 
-    cached = dashboard._load_dashboard_context_cached(client, "user-1", client.base_url, (0, 0))
+    cached = dashboard_context._load_dashboard_context_cached(client, "user-1", client.base_url, (0, 0))
     assert isinstance(cached[0][0], dict)
     assert cached[0][0]["id"] == 42
 
-    restored = dashboard.load_dashboard_context(client, "user-1")
+    restored = dashboard_context.load_dashboard_context(client, "user-1")
     assert restored[0] == [job]
-    dashboard._load_dashboard_context_cached.clear()
+    dashboard_context._load_dashboard_context_cached.clear()
 
 
 def test_archive_updates_local_card_overlay_without_invalidating_listing_cache(monkeypatch):
     state = {}
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
     client = FakeClient()
-    dashboard.archive_job(client, user_id="user-1", job_id=42)
+    dashboard_lifecycle.archive_job(client, user_id="user-1", job_id=42)
     assert state["dashboard_lifecycle_overrides"]["user-1"][42] == {"review_status": "archived"}
     assert len(client.writes) == 1
 
 
 def test_dashboard_context_applies_lifecycle_overlay_to_cached_rows(monkeypatch):
     state = {"dashboard_lifecycle_overrides": {"user-1": {42: {"review_status": "archived"}}}}
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
     cached_job = DashboardJob(
         id=42, source="test", company="Example", title="Security Engineer", location=None,
         remote_scope=None, source_url=None, application_url=None, availability_status="active",
         verification_status=None, review_status="new", posted_at=None, first_seen_at=None,
         last_seen_at=None, fit_score=None, fit_assessment_id=None,
     )
-    monkeypatch.setattr(
-        dashboard, "_load_dashboard_context_cached",
+    patch_dashboard(monkeypatch, "_load_dashboard_context_cached",
         lambda *_args: ([cached_job], 8, "user-1", 9, "cv-artifacts"),
     )
-    rows, *_ = dashboard.load_dashboard_context(SimpleNamespace(base_url="https://example.test"), "user-1")
+    rows, *_ = dashboard_context.load_dashboard_context(SimpleNamespace(base_url="https://example.test"), "user-1")
     assert rows[0].review_status == "archived"
 
 
@@ -219,9 +230,9 @@ def test_dashboard_context_applies_lifecycle_overlay_to_cached_rows(monkeypatch)
 )
 def test_dashboard_initial_filter_resets_former_filter_to_needs_attention(monkeypatch, initial, expected):
     state = dict(initial)
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
 
-    _initialize_dashboard_status()
+    initialize_dashboard_status()
 
     assert state["dashboard_status"] == expected
     assert state["dashboard_status_initialized"] is True
@@ -240,7 +251,7 @@ def test_mark_applied_twice_is_rejected_without_duplicate_application():
 def test_mark_applied_stays_on_jobs_and_leaves_a_notice(monkeypatch):
     client = FakeClient()
     state = {}
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
     job = _job_ready_to_apply(8)
     _mark_applied_and_notify(client, user_id="user-1", job_id=8, cv_version_id=2, job=job)
     assert "_pending_app_page" not in state
@@ -250,7 +261,7 @@ def test_mark_applied_stays_on_jobs_and_leaves_a_notice(monkeypatch):
 
 def test_applied_notice_link_opens_active_applications(monkeypatch):
     state = {}
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
     _open_active_applications()
     assert state["_pending_app_page"] == "Applications"
     assert state["application_stage_filter"] == "Active"
@@ -267,7 +278,7 @@ def test_mark_applied_updates_card_snapshot_to_retained_without_expiry(monkeypat
             "user-1": ([job], 10, "user-1", 20, "cv-artifacts"),
         },
     }
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
 
     mark_applied(FakeClient(), user_id="user-1", job_id=8, cv_version_id=2, job=job)
 
@@ -282,7 +293,7 @@ def test_failed_mark_applied_does_not_change_dashboard_section(monkeypatch):
     client = FakeClient()
     client.applications.append({"id": 1, "job_id": 8, "user_id": "user-1", "status": "applied"})
     state = {"dashboard_section": "Jobs"}
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
     _mark_applied_and_notify(
         client, user_id="user-1", job_id=8, cv_version_id=2, job=_job_ready_to_apply(8)
     )
@@ -332,8 +343,8 @@ def test_bulk_archive_hides_cards_optimistically_and_starts_background_work(monk
         queued.append((function, args, kwargs))
         return future
 
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
-    monkeypatch.setattr("ui.dashboard._ARCHIVE_EXECUTOR", SimpleNamespace(submit=submit))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "_ARCHIVE_EXECUTOR", SimpleNamespace(submit=submit))
     jobs = [_job_for_retry(8, "target_match"), _job_for_retry(9, "target_match")]
 
     assert start_bulk_archive(object(), user_id="user-1", jobs=jobs) == 2
@@ -359,7 +370,7 @@ def test_archive_poll_reconciles_result_and_reloads_the_app(monkeypatch):
     }}
     reruns = []
     refreshed = []
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=state,
         info=lambda *_: None,
         caption=lambda *_: None,
@@ -368,7 +379,7 @@ def test_archive_poll_reconciles_result_and_reloads_the_app(monkeypatch):
         rerun=lambda **kwargs: reruns.append(kwargs),
         toast=lambda *_args: None,
     ))
-    monkeypatch.setattr("ui.dashboard.refresh_dashboard_data", lambda user_id: refreshed.append(user_id))
+    patch_dashboard(monkeypatch, "refresh_dashboard_data", lambda user_id: refreshed.append(user_id))
 
     getattr(_poll_bulk_archive_task, "__wrapped__", _poll_bulk_archive_task)("user-1")
 
@@ -391,8 +402,8 @@ def test_bulk_rating_starts_in_background_and_deselects_jobs(monkeypatch):
         queued.append((function, args, kwargs))
         return future
 
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
-    monkeypatch.setattr("ui.dashboard._ARCHIVE_EXECUTOR", SimpleNamespace(submit=submit))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "_ARCHIVE_EXECUTOR", SimpleNamespace(submit=submit))
     job = DashboardJob(
         id=18, source="manual", company="Example", title="Security Engineer",
         location=None, remote_scope=None, source_url=None, application_url=None,
@@ -414,15 +425,15 @@ def test_bulk_rating_starts_in_background_and_deselects_jobs(monkeypatch):
 
 
 def test_only_jobs_in_active_bulk_operation_are_locked(monkeypatch):
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state={
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state={
         "bulk_rating_task": {"job_ids": [18, 19]},
         "bulk_archive_result": {"job_ids": [20]},
     }))
 
-    assert dashboard._job_operation_busy(18)
-    assert dashboard._job_operation_busy(19)
-    assert dashboard._job_operation_busy(20)
-    assert not dashboard._job_operation_busy(21)
+    assert dashboard_context._job_operation_busy(18)
+    assert dashboard_context._job_operation_busy(19)
+    assert dashboard_context._job_operation_busy(20)
+    assert not dashboard_context._job_operation_busy(21)
 
 
 def test_bulk_rating_result_is_applied_by_the_shared_update_action(monkeypatch):
@@ -438,12 +449,12 @@ def test_bulk_rating_result_is_applied_by_the_shared_update_action(monkeypatch):
         "archive-select-18": True,
     }
     refreshed = []
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=state,
     ))
-    monkeypatch.setattr("ui.dashboard.refresh_dashboard_data", lambda user_id: refreshed.append(user_id))
+    patch_dashboard(monkeypatch, "refresh_dashboard_data", lambda user_id: refreshed.append(user_id))
 
-    assert dashboard._apply_bulk_rating_result("user-1")
+    assert dashboard_bulk._apply_bulk_rating_result("user-1")
 
     assert state["fit_failed_fingerprints"] == {"19": "f" * 64}
     assert state["bulk_rate_flash"] == {"rated": 1, "cache_hits": 0, "failed": []}
@@ -459,7 +470,7 @@ def test_bulk_rating_result_is_applied_by_the_shared_update_action(monkeypatch):
 def test_bulk_rating_poller_applies_completed_result_and_reloads_the_app(monkeypatch):
     from concurrent.futures import Future
 
-    from ui.dashboard import _poll_bulk_rating_task
+    from ui.dashboard_bulk import _poll_bulk_rating_task
 
     result = {
         "completed_ids": [18], "fit_results": {}, "failed": [], "cache_hits": 0,
@@ -469,7 +480,7 @@ def test_bulk_rating_poller_applies_completed_result_and_reloads_the_app(monkeyp
     future.set_result(result)
     state = {"bulk_rating_task": {"future": future, "job_ids": [18]}}
     reruns = []
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=state, rerun=lambda **kwargs: reruns.append(kwargs), toast=lambda *_args: None,
     ))
 
@@ -559,21 +570,20 @@ def test_manual_language_action_rebuilds_only_its_dashboard_summary(monkeypatch)
     from contextlib import nullcontext
 
     calls = []
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state={}, form=lambda *_args, **_kwargs: nullcontext(),
         radio=lambda *_args, **_kwargs: "Yes, approve this language",
         form_submit_button=lambda *_args, **_kwargs: True,
         rerun=lambda **_kwargs: (_ for _ in ()).throw(StopFragmentRerun()),
         error=lambda *_args, **_kwargs: None, warning=lambda *_args, **_kwargs: None,
     ))
-    monkeypatch.setattr(
-        dashboard, "_rebuild_listing_dashboard_summary",
+    patch_dashboard(monkeypatch, "_rebuild_listing_dashboard_summary",
         lambda _client, *, user_id, job_id: calls.append((user_id, job_id)),
     )
     job = replace(_dashboard_job(92, "Security Engineer"), language_eligibility="unclear")
 
     with pytest.raises(StopFragmentRerun):
-        dashboard._render_manual_language_control(job, FakeClient(), user_id="user-1", disabled=False)
+        dashboard_verification._render_manual_language_control(job, FakeClient(), user_id="user-1", disabled=False)
 
     assert calls == [("user-1", 92)]
 
@@ -587,7 +597,7 @@ def test_targeted_summary_rebuild_passes_one_job_and_rejects_stale_publish(monke
         lambda client, **kwargs: calls.append((client, kwargs)) or {"stale": 0},
     )
     client = FakeClient()
-    dashboard._rebuild_listing_dashboard_summary(client, user_id="user-1", job_id=92)
+    dashboard_context._rebuild_listing_dashboard_summary(client, user_id="user-1", job_id=92)
     assert calls == [(client, {"user_id": "user-1", "max_batches": 1, "target_job_id": 92})]
 
     monkeypatch.setattr(
@@ -595,7 +605,7 @@ def test_targeted_summary_rebuild_passes_one_job_and_rejects_stale_publish(monke
         lambda *_args, **_kwargs: {"stale": 1},
     )
     with pytest.raises(PersistenceError, match="changed while its summary was rebuilding"):
-        dashboard._rebuild_listing_dashboard_summary(client, user_id="user-1", job_id=92)
+        dashboard_context._rebuild_listing_dashboard_summary(client, user_id="user-1", job_id=92)
 
 
 def test_manual_location_decision_upserts_user_scoped_fact():
@@ -622,7 +632,7 @@ def test_manual_location_save_updates_the_card_overlay_immediately(monkeypatch, 
     from dataclasses import replace
     from types import SimpleNamespace
 
-    from ui.dashboard import save_location_and_update_card
+    from ui.dashboard_verification import save_location_and_update_card
 
     job = replace(
         _dashboard_job(92, "Senior Software Security Engineer"),
@@ -632,11 +642,9 @@ def test_manual_location_save_updates_the_card_overlay_immediately(monkeypatch, 
         "dashboard_jobs_snapshot_by_user": {"user-1": [job]},
         "dashboard_context_snapshot_by_user": {"user-1": ([job], 7, "user-1", 3, "cv-artifacts")},
     }
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
-    monkeypatch.setattr(dashboard, "_get_rows", lambda *_args, **_kwargs: [{"id": 4, "definition": {}}])
-    monkeypatch.setattr(
-        dashboard,
-        "assess_discovered_job",
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "_get_rows", lambda *_args, **_kwargs: [{"id": 4, "definition": {}}])
+    patch_dashboard(monkeypatch, "assess_discovered_job",
         lambda **kwargs: SimpleNamespace(
             reason="Location compatibility manually confirmed.",
             role="target_match", role_reason="Role matches.",
@@ -681,16 +689,15 @@ def test_manual_location_rejection_reports_where_the_listing_went(monkeypatch):
         error=lambda message: messages.append(("error", message)),
         rerun=lambda **_kwargs: (_ for _ in ()).throw(StopFragmentRerun()),
     )
-    monkeypatch.setattr(dashboard, "st", ui)
-    monkeypatch.setattr(dashboard, "save_location_and_update_card", lambda *_args, **_kwargs: None)
+    patch_dashboard(monkeypatch, "st", ui)
+    patch_dashboard(monkeypatch, "save_location_and_update_card", lambda *_args, **_kwargs: None)
     rebuilt = []
-    monkeypatch.setattr(
-        dashboard, "_rebuild_listing_dashboard_summary",
+    patch_dashboard(monkeypatch, "_rebuild_listing_dashboard_summary",
         lambda _client, *, user_id, job_id: rebuilt.append((user_id, job_id)),
     )
 
     with pytest.raises(StopFragmentRerun):
-        dashboard._render_manual_location_control(
+        dashboard_verification._render_manual_location_control(
             _dashboard_job(92, "Senior Software Security Engineer"),
             FakeClient(), user_id="user-1", disabled=False,
         )
@@ -707,20 +714,20 @@ def test_archive_cards_hide_manual_preference_verification_controls(monkeypatch,
 
     calls = []
     context = nullcontext()
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         columns=lambda count: [context for _ in range(count if isinstance(count, int) else len(count))],
         container=lambda **_kwargs: context,
         button=lambda *_args, **_kwargs: False,
     ))
-    monkeypatch.setattr(dashboard, "_render_manual_language_control", lambda *_args, **_kwargs: calls.append("language"))
-    monkeypatch.setattr(dashboard, "_render_manual_location_control", lambda *_args, **_kwargs: calls.append("location"))
+    patch_dashboard(monkeypatch, "_render_manual_language_control", lambda *_args, **_kwargs: calls.append("language"))
+    patch_dashboard(monkeypatch, "_render_manual_location_control", lambda *_args, **_kwargs: calls.append("location"))
     job = replace(
         _dashboard_job(94, "Security Engineer"),
         language_eligibility="unclear", language_reason="Language not established.",
         location_eligibility="ineligible", location_reason="Location mismatch.",
     )
 
-    dashboard._render_lifecycle_actions(
+    dashboard_cards._render_lifecycle_actions(
         job, FakeClient(), user_id="user-1", cv_version_id=3,
         active_profile_id=7, failed_fingerprints={}, disabled=False,
         archive_view=archive_view,
@@ -742,7 +749,7 @@ def test_work_model_save_updates_only_affected_snapshot_without_dashboard_reads(
         "dashboard_context_snapshot_by_user": {"user-1": ([target, untouched], 7, "user-1", 3, "cv-artifacts")},
         "dashboard_change_cursor_by_user": {"user-1": "old-cursor"},
     }
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
     client = FakeClient()
     reads = []
 
@@ -753,7 +760,7 @@ def test_work_model_save_updates_only_affected_snapshot_without_dashboard_reads(
         return [{"definition": {"target_titles": ["Security Engineer"], "work_models": ["remote"]}}]
 
     client.get_json = get_json
-    updated = dashboard.save_work_model_and_update_card(client, user_id="user-1", job=target, work_model=model)
+    updated = dashboard_verification.save_work_model_and_update_card(client, user_id="user-1", job=target, work_model=model)
     assert len(reads) == 1
     assert len(client.writes) == 1
     assert updated.work_model_eligibility == expected
@@ -767,16 +774,16 @@ def test_work_model_save_updates_only_affected_snapshot_without_dashboard_reads(
 def test_failed_work_model_save_keeps_cached_card_unchanged(monkeypatch):
     target = _dashboard_job(92, "Security Engineer")
     state = {"dashboard_jobs_snapshot_by_user": {"user-1": [target]}}
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
     client = FakeClient()
     client.get_json = lambda _path: []
 
     def fail(*_args, **_kwargs):
         raise PersistenceError("Save failed")
 
-    monkeypatch.setattr(dashboard, "save_manual_work_model", fail)
+    patch_dashboard(monkeypatch, "save_manual_work_model", fail)
     with pytest.raises(PersistenceError, match="Save failed"):
-        dashboard.save_work_model_and_update_card(client, user_id="user-1", job=target, work_model="remote")
+        dashboard_verification.save_work_model_and_update_card(client, user_id="user-1", job=target, work_model="remote")
     assert state["dashboard_jobs_snapshot_by_user"]["user-1"][0] is target
 
 
@@ -785,9 +792,9 @@ def test_pending_retry_runner_passes_only_explicit_ids_and_current_user(monkeypa
     from types import SimpleNamespace
 
     captured = []
-    monkeypatch.setattr("ui.dashboard.bun_command", lambda: "/usr/local/bin/bun")
+    patch_dashboard(monkeypatch, "bun_command", lambda: "/usr/local/bin/bun")
     monkeypatch.setattr(
-        "ui.dashboard.subprocess.run",
+        "ui.dashboard_bulk.subprocess.run",
         lambda command, **kwargs: captured.append((command, kwargs)) or SimpleNamespace(returncode=0, stdout=json.dumps({"jobs": []}), stderr=""),
     )
     result = run_pending_evidence_retry([4, 8], user_id="user-1")
@@ -803,7 +810,7 @@ def test_pending_retry_runner_reports_missing_bun(monkeypatch):
     def missing():
         raise RuntimeError("Bun is not installed or executable.")
 
-    monkeypatch.setattr("ui.dashboard.bun_command", missing)
+    patch_dashboard(monkeypatch, "bun_command", missing)
     with pytest.raises(RuntimeError, match="Bun runtime is unavailable"):
         run_pending_evidence_retry([4], user_id="user-1")
 
@@ -834,9 +841,9 @@ def test_dashboard_job_loader_pages_past_the_rest_api_default_limit():
 
 
 def test_pending_retry_runner_reports_missing_ids_without_exposing_stderr(monkeypatch):
-    monkeypatch.setattr("ui.dashboard.bun_command", lambda: "/usr/local/bin/bun")
+    patch_dashboard(monkeypatch, "bun_command", lambda: "/usr/local/bin/bun")
     monkeypatch.setattr(
-        "ui.dashboard.subprocess.run",
+        "ui.dashboard_bulk.subprocess.run",
         lambda *args, **kwargs: SimpleNamespace(
             returncode=1,
             stdout="",
@@ -851,7 +858,6 @@ def test_pending_retry_runner_reports_missing_ids_without_exposing_stderr(monkey
 def test_pending_retry_runs_in_background_and_reports_when_done(monkeypatch):
     from concurrent.futures import Future
 
-    import ui.dashboard as dashboard
 
     class Rerun(Exception):
         pass
@@ -859,20 +865,20 @@ def test_pending_retry_runs_in_background_and_reports_when_done(monkeypatch):
     job = _job_for_retry(1246, "target_match")
     state = {}
     reruns = []
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=state,
         rerun=lambda **kwargs: reruns.append(kwargs) or (_ for _ in ()).throw(Rerun()),
         error=lambda message: pytest.fail(message),
     ))
     future = Future()
-    monkeypatch.setattr(dashboard, "_ARCHIVE_EXECUTOR", SimpleNamespace(submit=lambda *_args, **_kwargs: future))
+    patch_dashboard(monkeypatch, "_ARCHIVE_EXECUTOR", SimpleNamespace(submit=lambda *_args, **_kwargs: future))
 
     with pytest.raises(Rerun):
-        dashboard._retry_pending_jobs([job], user_id="user-1", bulk=True)
+        dashboard_bulk._retry_pending_jobs([job], user_id="user-1", bulk=True)
     assert state["pending_retry_task"]["job_ids"] == [1246]
-    assert dashboard._job_operation_busy(1246)
+    assert dashboard_context._job_operation_busy(1246)
 
-    poll = getattr(dashboard._poll_pending_retry_task, "__wrapped__", dashboard._poll_pending_retry_task)
+    poll = getattr(dashboard_bulk._poll_pending_retry_task, "__wrapped__", dashboard_bulk._poll_pending_retry_task)
     poll()  # still running: nothing happens
     assert reruns == [{"scope": "fragment"}]
 
@@ -888,13 +894,12 @@ def test_pending_retry_runs_in_background_and_reports_when_done(monkeypatch):
 def test_failed_bulk_retry_does_not_mark_jobs_attempted(monkeypatch):
     from concurrent.futures import Future
 
-    import ui.dashboard as dashboard
 
     state = {}
     monkeypatch.setattr(dashboard.st, "session_state", state)
     future = Future()
     future.set_exception(RuntimeError("Selected jobs were not found: 1246."))
-    dashboard._collect_pending_retry_task({"future": future, "job_ids": [1246], "bulk": True})
+    dashboard_bulk._collect_pending_retry_task({"future": future, "job_ids": [1246], "bulk": True})
     assert "pending_bulk_attempted_ids" not in state
     assert "1246" in state["pending_retry_error"]
 
@@ -962,12 +967,12 @@ def test_global_acceptance_allows_one_listing_override_before_full_jd_is_added()
         location_eligibility="ineligible", location_reason="The location is outside the configured region.",
         description_kind="missing", description_available=False,
     )
-    assert dashboard._listing_acceptance_fields(job) == ("role", "location")
-    blockers = dashboard._listing_acceptance_blockers(job, active_profile_id=7)
+    assert dashboard_cards._listing_acceptance_fields(job) == ("role", "location")
+    blockers = dashboard_cards._listing_acceptance_blockers(job, active_profile_id=7)
     assert not any("job description" in item for item in blockers)
     ready = replace(job, description_kind="full", description_available=True)
-    assert dashboard._listing_acceptance_blockers(ready, active_profile_id=7) == ()
-    assert "Verify that this exact listing is still open first." in dashboard._listing_acceptance_blockers(
+    assert dashboard_cards._listing_acceptance_blockers(ready, active_profile_id=7) == ()
+    assert "Verify that this exact listing is still open first." in dashboard_cards._listing_acceptance_blockers(
         replace(ready, availability_status="unknown"), active_profile_id=7
     )
 
@@ -981,10 +986,10 @@ def test_location_review_requires_acceptance_before_manual_jd_fit():
         description_available=False,
     )
 
-    assert not dashboard._can_add_jd_for_review(job)
+    assert not dashboard_cards._can_add_jd_for_review(job)
     accepted = replace(job, preference_override_fields=("location",))
-    assert dashboard._listing_acceptance_fields(accepted) == ()
-    assert dashboard._can_add_jd_for_review(accepted)
+    assert dashboard_cards._listing_acceptance_fields(accepted) == ()
+    assert dashboard_cards._can_add_jd_for_review(accepted)
 
 
 def test_archive_action_requests_a_full_rerun_when_membership_changes(monkeypatch):
@@ -992,15 +997,15 @@ def test_archive_action_requests_a_full_rerun_when_membership_changes(monkeypatc
 
     context = nullcontext()
     rerun_calls = []
-    monkeypatch.setattr(dashboard, "archive_job", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "archive_job", lambda *_args, **_kwargs: None)
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         columns=lambda spec: [context for _ in range(spec if isinstance(spec, int) else len(spec))],
         container=lambda **_kwargs: context,
         button=lambda label, *, key, **_kwargs: key == "archive-89",
         rerun=lambda **kwargs: rerun_calls.append(kwargs) or (_ for _ in ()).throw(RuntimeError("rerun")),
     ))
     with pytest.raises(RuntimeError, match="rerun"):
-        dashboard._render_lifecycle_actions(
+        dashboard_cards._render_lifecycle_actions(
             _dashboard_job(89, "Security Engineer"), FakeClient(), user_id="user-1",
             cv_version_id=3, active_profile_id=7, failed_fingerprints={}, disabled=False,
         )
@@ -1010,18 +1015,16 @@ def test_archive_action_requests_a_full_rerun_when_membership_changes(monkeypatc
 def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypatch):
     calls = []
     reruns = []
-    monkeypatch.setattr(
-        "ui.dashboard.rate_job_with_manual_jd",
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd",
         lambda *args, **kwargs: calls.append((args, kwargs)) or {
             "fit_score": 82, "strengths": ["Owned security program"], "gaps": ["Limited cloud depth"]
         },
     )
     summary_refreshes = []
-    monkeypatch.setattr(
-        "ui.dashboard._refresh_listing_summary_after_action",
+    patch_dashboard(monkeypatch, "_refresh_listing_summary_after_action",
         lambda _client, **kwargs: summary_refreshes.append(kwargs),
     )
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state={},
         spinner=lambda *_: nullcontext(),
         rerun=lambda **kwargs: reruns.append(kwargs),
@@ -1062,7 +1065,7 @@ def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypa
 
 
 def test_tailored_pdf_bytes_are_cached_and_user_path_scoped(monkeypatch):
-    from ui.dashboard import _download_tailored_pdf_cached
+    from ui.dashboard_cv import _download_tailored_pdf_cached
 
     calls = []
     client = SimpleNamespace(download_storage_object=lambda bucket, path: calls.append((bucket, path)) or b"pdf")
@@ -1079,8 +1082,7 @@ def test_bulk_rating_uses_existing_fit_path_only_for_ready_jobs(monkeypatch):
     from dataclasses import replace
 
     calls = []
-    monkeypatch.setattr(
-        "ui.dashboard.rate_job_with_manual_jd",
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd",
         lambda client, **kwargs: calls.append(kwargs) or {"cache_hit": kwargs["job_id"] == 10},
     )
     ready = DashboardJob(
@@ -1107,7 +1109,7 @@ def test_bulk_rating_uses_existing_fit_path_only_for_ready_jobs(monkeypatch):
 def test_bulk_rating_reports_progress_in_small_batches(monkeypatch):
     from dataclasses import replace
 
-    monkeypatch.setattr("ui.dashboard.rate_job_with_manual_jd", lambda *_args, **_kwargs: {"cache_hit": False})
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd", lambda *_args, **_kwargs: {"cache_hit": False})
     template = DashboardJob(
         id=20, source="manual", company="Acme", title="Security Lead", location=None,
         remote_scope=None, source_url=None, application_url=None, availability_status="active",
@@ -1129,8 +1131,8 @@ def test_bulk_rating_reports_progress_in_small_batches(monkeypatch):
 
 def test_select_all_section_callback_sets_only_section_items(monkeypatch):
     state = {"section": True}
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
-    from ui.dashboard import _select_section_jobs
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
+    from ui.dashboard_common import _select_section_jobs
 
     _select_section_jobs([2, 4], "section")
     assert state == {"section": True, "archive-select-2": True, "archive-select-4": True}
@@ -1138,8 +1140,8 @@ def test_select_all_section_callback_sets_only_section_items(monkeypatch):
 
 def test_individual_section_selection_keeps_select_all_state_in_sync(monkeypatch):
     state = {"archive-select-2": True, "archive-select-4": True}
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(session_state=state))
-    from ui.dashboard import _sync_section_selection
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
+    from ui.dashboard_common import _sync_section_selection
 
     _sync_section_selection([2, 4], "section")
     assert state["section"] is True
@@ -1152,8 +1154,8 @@ def test_rendering_ready_to_rate_job_does_not_invoke_fit(monkeypatch):
     buttons = []
     checkboxes = []
     context = nullcontext()
-    monkeypatch.setattr("ui.dashboard.rate_job_with_manual_jd", lambda *args, **kwargs: pytest.fail("render must not rate"))
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd", lambda *args, **kwargs: pytest.fail("render must not rate"))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state={},
                 container=lambda **_: context,
                 empty=lambda: SimpleNamespace(container=lambda: context),
@@ -1172,7 +1174,7 @@ def test_rendering_ready_to_rate_job_does_not_invoke_fit(monkeypatch):
         posted_at=None, first_seen_at=None, last_seen_at=None, fit_score=None, fit_assessment_id=None,
         fit_fingerprint="f" * 64, description="Complete JD", description_kind="full", is_manual=True,
     )
-    from ui.dashboard import _render_job
+    from ui.dashboard_cards import _render_job
     getattr(_render_job, "__wrapped__", _render_job)(
         row, object(), user_id="user-1", cv_version_id=3, active_profile_id=7,
         storage_bucket="private", selection_job_ids=[11, 12], selection_state_key="select-all-Ready to rate",
@@ -1187,12 +1189,12 @@ def test_rendering_ready_to_rate_job_does_not_invoke_fit(monkeypatch):
 
 def test_section_selection_keeps_select_all_without_individual_listing_dropdown(monkeypatch):
     calls = []
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state={},
         checkbox=lambda *args, **kwargs: calls.append((args, kwargs)),
         expander=lambda *_args, **_kwargs: pytest.fail("individual listing dropdown should be removed"),
     ))
-    from ui.dashboard import _render_section_selection
+    from ui.dashboard_bulk import _render_section_selection
 
     job = _job_for_retry(21, "target_match")
     _render_section_selection("Ready to rate", [job])
@@ -1205,14 +1207,14 @@ def test_section_selection_keeps_select_all_without_individual_listing_dropdown(
 def test_mark_applied_stays_on_jobs_without_mutating_status_widget(monkeypatch):
     status = {"dashboard_status": "Unaddressed"}
     context = nullcontext()
-    monkeypatch.setattr("ui.dashboard.mark_applied", lambda *args, **kwargs: None)
+    patch_dashboard(monkeypatch, "mark_applied", lambda *args, **kwargs: None)
 
     reruns = []
 
     def click_button(label, **kwargs):
         return label == "Mark applied"
 
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=status,
                 container=lambda **_: context,
                 empty=lambda: SimpleNamespace(container=lambda: context),
@@ -1236,7 +1238,7 @@ def test_mark_applied_stays_on_jobs_without_mutating_status_widget(monkeypatch):
         tailored_tex_path="user/tailored/12/cv.tex", tailored_pdf_path="user/tailored/12/cv.pdf",
         tailored_expires_at="2099-01-01T00:00:00+00:00",
     )
-    from ui.dashboard import _render_job
+    from ui.dashboard_cards import _render_job
     getattr(_render_job, "__wrapped__", _render_job)(row, object(), user_id="user-1", cv_version_id=3, active_profile_id=7, storage_bucket="private")
 
     assert status["dashboard_status"] == "Unaddressed"
@@ -1252,23 +1254,22 @@ def test_saved_manual_jd_refreshes_card_when_fit_calculation_fails(monkeypatch):
         pass
 
     state = {"manual_jd_job_id": 12}
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=state,
         spinner=lambda *_args, **_kwargs: nullcontext(),
         rerun=lambda **_kwargs: (_ for _ in ()).throw(Rerun()),
     ))
-    monkeypatch.setattr(
-        dashboard, "rate_job_with_manual_jd",
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             ManualJDOperationError("temporary model error", jd_saved=True)
         ),
     )
-    monkeypatch.setattr(dashboard, "_fit_fingerprint_for_job", lambda *_args: "fp")
+    patch_dashboard(monkeypatch, "_fit_fingerprint_for_job", lambda *_args: "fp")
     overrides = []
     refreshed = []
-    monkeypatch.setattr(dashboard, "_record_dashboard_lifecycle_override",
+    patch_dashboard(monkeypatch, "_record_dashboard_lifecycle_override",
                         lambda user_id, job_id, **fields: overrides.append((user_id, job_id, fields)))
-    monkeypatch.setattr(dashboard, "_refresh_listing_summary_after_action",
+    patch_dashboard(monkeypatch, "_refresh_listing_summary_after_action",
                         lambda client, *, user_id, job_id: refreshed.append((user_id, job_id)))
     job = DashboardJob(
         id=12, source="test", company="Acme", title="Security Engineer", location="Germany",
@@ -1280,7 +1281,7 @@ def test_saved_manual_jd_refreshes_card_when_fit_calculation_fails(monkeypatch):
     )
 
     with pytest.raises(Rerun):
-        dashboard._save_and_rate(
+        dashboard_cards._save_and_rate(
             job, "Complete job description", object(), "user-1", 3, 7, {},
         )
 
@@ -1300,7 +1301,7 @@ def test_manual_verification_saves_the_reason_the_user_chose(monkeypatch):
 
     saved = []
     state = {"manual_verification_job_id": 93}
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=state,
         container=lambda **_kwargs: nullcontext(),
         columns=lambda count: [nullcontext() for _ in range(count)],
@@ -1312,11 +1313,11 @@ def test_manual_verification_saves_the_reason_the_user_chose(monkeypatch):
         error=lambda message: pytest.fail(message),
         rerun=lambda **_kwargs: (_ for _ in ()).throw(StopRerun()),
     ))
-    monkeypatch.setattr(dashboard, "save_manual_verification", lambda _client, **kwargs: saved.append(kwargs))
-    monkeypatch.setattr(dashboard, "_refresh_listing_summary_after_action", lambda *_args, **_kwargs: None)
+    patch_dashboard(monkeypatch, "save_manual_verification", lambda _client, **kwargs: saved.append(kwargs))
+    patch_dashboard(monkeypatch, "_refresh_listing_summary_after_action", lambda *_args, **_kwargs: None)
 
     with pytest.raises(StopRerun):
-        dashboard._render_manual_verification_control(
+        dashboard_verification._render_manual_verification_control(
             _dashboard_job(93, "Security Engineer"), FakeClient(), user_id="user-1", disabled=False,
         )
 

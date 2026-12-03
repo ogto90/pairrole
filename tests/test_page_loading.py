@@ -1,14 +1,12 @@
+from tests.dashboard_patching import patch_dashboard
 from ui import page_loading, profile_data
 
 
 def test_positions_read_model_is_cached_for_short_session_window(monkeypatch):
-    from ui import dashboard
 
     calls = []
     expected = (["loaded"], 1, "user-1", 2, "cv-artifacts")
-    monkeypatch.setattr(
-        dashboard,
-        "_load_dashboard_context_rows",
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows",
         lambda _client, _user_id, ui_state: (calls.append(dict(ui_state)) or expected),
     )
     page_loading._load_positions_cached.clear()

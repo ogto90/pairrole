@@ -4,6 +4,7 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 import ui.dashboard as dashboard
+import ui.dashboard_cards as dashboard_cards
 
 FIXTURE = Path(__file__).parent / "fixtures" / "interview_prep_app.py"
 APPLICATIONS_FIXTURE = Path(__file__).parent / "fixtures" / "interview_prep_applications.py"
@@ -64,7 +65,7 @@ def test_missing_cv_and_other_optional_sources_show_draft_state():
 def test_application_action_opens_correct_job_context(monkeypatch):
     state = {"interview_prep_record_id": "prior", "interview_prep_request_key": "prior"}
     monkeypatch.setattr(dashboard.st, "session_state", state)
-    dashboard._open_interview_prep(20)
+    dashboard_cards._open_interview_prep(20)
     assert state == {"interview_prep_job_id": 20}
 
 

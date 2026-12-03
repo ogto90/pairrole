@@ -1,7 +1,9 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
 
+import ui.gap_analytics as gap_analytics
 from matching.gap_recommendations import GapImprovementPlan
+from tests.dashboard_patching import patch_dashboard
 from ui import dashboard
 
 
@@ -20,11 +22,11 @@ def test_gap_analytics_shows_only_gap_percentage_and_explanation(monkeypatch):
         dashboard.st, "expander",
         lambda label, **kwargs: rendered.append(("expander", label)) or nullcontext(),
     )
-    monkeypatch.setattr(dashboard, "load_candidate_profile_options", lambda *args, **kwargs: [SimpleNamespace(id=7, label="Current")])
-    monkeypatch.setattr(dashboard, "load_gap_assessments", lambda *args, **kwargs: [])
-    monkeypatch.setattr(dashboard, "load_gap_mappings", lambda *args, **kwargs: [])
-    dashboard._load_gap_analytics_data_cached.clear()
-    monkeypatch.setattr(dashboard, "calculate_gap_analytics", lambda *args: {
+    patch_dashboard(monkeypatch, "load_candidate_profile_options", lambda *args, **kwargs: [SimpleNamespace(id=7, label="Current")])
+    patch_dashboard(monkeypatch, "load_gap_assessments", lambda *args, **kwargs: [])
+    patch_dashboard(monkeypatch, "load_gap_mappings", lambda *args, **kwargs: [])
+    gap_analytics.load_gap_analytics_data_cached.clear()
+    patch_dashboard(monkeypatch, "calculate_gap_analytics", lambda *args: {
         "pending_gaps": 0,
         "top_categories": [SimpleNamespace(
             category="Cloud & infrastructure security",
@@ -34,7 +36,7 @@ def test_gap_analytics_shows_only_gap_percentage_and_explanation(monkeypatch):
         )],
     })
 
-    dashboard._render_gap_analytics(object(), user_id="test-user")
+    gap_analytics._render_gap_analytics(object(), user_id="test-user")
 
     assert errors == []
     assert rendered[0] == ("heading", "Top recurring gaps")
@@ -49,14 +51,14 @@ def test_gap_analytics_shows_only_gap_percentage_and_explanation(monkeypatch):
 
 def test_gap_analytics_snapshot_is_cached_per_revision(monkeypatch):
     calls = []
-    monkeypatch.setattr(dashboard, "load_candidate_profile_options", lambda *args, **kwargs: calls.append("profiles") or [SimpleNamespace(id=7, label="Current")])
-    monkeypatch.setattr(dashboard, "load_gap_assessments", lambda *args, **kwargs: calls.append("assessments") or [])
-    monkeypatch.setattr(dashboard, "load_gap_mappings", lambda *args, **kwargs: calls.append("mappings") or [])
-    dashboard._load_gap_analytics_data_cached.clear()
+    patch_dashboard(monkeypatch, "load_candidate_profile_options", lambda *args, **kwargs: calls.append("profiles") or [SimpleNamespace(id=7, label="Current")])
+    patch_dashboard(monkeypatch, "load_gap_assessments", lambda *args, **kwargs: calls.append("assessments") or [])
+    patch_dashboard(monkeypatch, "load_gap_mappings", lambda *args, **kwargs: calls.append("mappings") or [])
+    gap_analytics.load_gap_analytics_data_cached.clear()
     client = object()
 
-    first = dashboard._load_gap_analytics_data_cached(client, "cache-user", "project", 993)
-    second = dashboard._load_gap_analytics_data_cached(client, "cache-user", "project", 993)
+    first = gap_analytics.load_gap_analytics_data_cached(client, "cache-user", "project", 993)
+    second = gap_analytics.load_gap_analytics_data_cached(client, "cache-user", "project", 993)
 
     assert first == second
     assert calls == ["profiles", "assessments", "mappings"]
@@ -73,18 +75,18 @@ def test_analyze_new_gaps_runs_immediately_with_one_click(monkeypatch):
     monkeypatch.setattr(dashboard.st, "button", lambda label, **kwargs: label == "Analyze gaps")
     monkeypatch.setattr(dashboard.st, "spinner", lambda *args: nullcontext())
     monkeypatch.setattr(dashboard.st, "rerun", lambda **_kwargs: None)
-    monkeypatch.setattr(dashboard, "load_candidate_profile_options", lambda *args, **kwargs: [SimpleNamespace(id=7, label="Current", is_current=True)])
-    monkeypatch.setattr(dashboard, "load_gap_assessments", lambda *args, **kwargs: [])
-    monkeypatch.setattr(dashboard, "load_gap_mappings", lambda *args, **kwargs: [])
-    dashboard._load_gap_analytics_data_cached.clear()
-    monkeypatch.setattr(dashboard, "calculate_gap_analytics", lambda *args: {"pending_gaps": 2, "top_categories": []})
-    monkeypatch.setattr(dashboard, "analyze_unmapped_gaps", lambda *args, **kwargs: calls.append(True) or {"analyzed": 2})
-    monkeypatch.setattr(dashboard, "load_gap_mappings", lambda *args, **kwargs: [])
-    monkeypatch.setattr(dashboard, "candidate_improvement_evidence", lambda *_args: {})
-    monkeypatch.setattr(dashboard, "CandidateProfile", SimpleNamespace(model_validate=lambda value: value))
+    patch_dashboard(monkeypatch, "load_candidate_profile_options", lambda *args, **kwargs: [SimpleNamespace(id=7, label="Current", is_current=True)])
+    patch_dashboard(monkeypatch, "load_gap_assessments", lambda *args, **kwargs: [])
+    patch_dashboard(monkeypatch, "load_gap_mappings", lambda *args, **kwargs: [])
+    gap_analytics.load_gap_analytics_data_cached.clear()
+    patch_dashboard(monkeypatch, "calculate_gap_analytics", lambda *args: {"pending_gaps": 2, "top_categories": []})
+    patch_dashboard(monkeypatch, "analyze_unmapped_gaps", lambda *args, **kwargs: calls.append(True) or {"analyzed": 2})
+    patch_dashboard(monkeypatch, "load_gap_mappings", lambda *args, **kwargs: [])
+    patch_dashboard(monkeypatch, "candidate_improvement_evidence", lambda *_args: {})
+    patch_dashboard(monkeypatch, "CandidateProfile", SimpleNamespace(model_validate=lambda value: value))
     client = SimpleNamespace(get_json=lambda *_args: [{"user_id": "test-user", "profile_json": {}}])
 
-    dashboard._render_gap_analytics(client, user_id="test-user")
+    gap_analytics._render_gap_analytics(client, user_id="test-user")
 
     assert calls == [True]
     assert state["gap_analysis_flash"] == {"analyzed": 2, "plans": 0}
@@ -105,10 +107,10 @@ def test_analyze_gaps_builds_and_caches_plans_for_each_expanded_gap(monkeypatch)
     monkeypatch.setattr(dashboard.st, "spinner", lambda *args: nullcontext())
     monkeypatch.setattr(dashboard.st, "rerun", lambda **_kwargs: None)
     monkeypatch.setattr(dashboard.st, "button", lambda label, **_kwargs: label == "Analyze gaps")
-    monkeypatch.setattr(dashboard, "load_candidate_profile_options", lambda *args, **kwargs: [SimpleNamespace(id=7, label="Current", is_current=True)])
-    monkeypatch.setattr(dashboard, "load_gap_assessments", lambda *args, **kwargs: [])
-    monkeypatch.setattr(dashboard, "load_gap_mappings", lambda *args, **kwargs: [])
-    dashboard._load_gap_analytics_data_cached.clear()
+    patch_dashboard(monkeypatch, "load_candidate_profile_options", lambda *args, **kwargs: [SimpleNamespace(id=7, label="Current", is_current=True)])
+    patch_dashboard(monkeypatch, "load_gap_assessments", lambda *args, **kwargs: [])
+    patch_dashboard(monkeypatch, "load_gap_mappings", lambda *args, **kwargs: [])
+    gap_analytics.load_gap_analytics_data_cached.clear()
     analytics = {
         "pending_gaps": 0,
         "top_categories": [SimpleNamespace(
@@ -116,7 +118,7 @@ def test_analyze_gaps_builds_and_caches_plans_for_each_expanded_gap(monkeypatch)
             examples=(SimpleNamespace(title="Cloud Security Engineer", text="Limited cloud control ownership."),),
         )],
     }
-    monkeypatch.setattr(dashboard, "calculate_gap_analytics", lambda *args: analytics)
+    patch_dashboard(monkeypatch, "calculate_gap_analytics", lambda *args: analytics)
 
     def generate(**kwargs):
         generation_calls.append(kwargs)
@@ -126,11 +128,11 @@ def test_analyze_gaps_builds_and_caches_plans_for_each_expanded_gap(monkeypatch)
             learning=["Practice IAM policy review."], certifications=[], evidence_to_build=["Document threat and control decisions."],
         )}
 
-    monkeypatch.setattr(dashboard, "recommend_gap_improvement_plans", generate)
-    monkeypatch.setattr(dashboard, "candidate_improvement_evidence", lambda profile: {"current_role": "Engineer"})
-    monkeypatch.setattr(dashboard, "CandidateProfile", SimpleNamespace(model_validate=lambda value: value))
+    patch_dashboard(monkeypatch, "recommend_gap_improvement_plans", generate)
+    patch_dashboard(monkeypatch, "candidate_improvement_evidence", lambda profile: {"current_role": "Engineer"})
+    patch_dashboard(monkeypatch, "CandidateProfile", SimpleNamespace(model_validate=lambda value: value))
     client = SimpleNamespace(get_json=lambda *_args: [{"user_id": "test-user", "profile_json": {}}])
-    dashboard._render_gap_analytics(client, user_id="test-user")
+    gap_analytics._render_gap_analytics(client, user_id="test-user")
 
     assert len(generation_calls) == 1
     assert generation_calls[0]["candidate_evidence"] == {"current_role": "Engineer"}

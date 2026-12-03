@@ -79,7 +79,7 @@ def main() -> int:
         return 0
 
     # Imported late: the Streamlit dashboard module is heavy and only needed here.
-    from ui.dashboard import run_pending_evidence_retry
+    from ui.dashboard_bulk import run_pending_evidence_retry
 
     totals = {"checked": 0, "full_jd": 0, "expired": 0, "failed_batches": 0}
     for start in range(0, len(candidates), BATCH_SIZE):

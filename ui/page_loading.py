@@ -22,7 +22,7 @@ def _load_positions_cached(
     cache_window: int,
     failed_fingerprints: tuple[tuple[str, str], ...],
 ):
-    from ui.dashboard import _load_dashboard_context_rows
+    from ui.dashboard_context import _load_dashboard_context_rows
 
     state = {"fit_failed_fingerprints": dict(failed_fingerprints)}
     # Start the cursor before reading so external writes during this load are

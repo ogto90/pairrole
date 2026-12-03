@@ -1,0 +1,6 @@
+.stApp{background:#0f1117;color:#f3f4f6}
+.block-container{max-width:1220px;padding-top:1.2rem}
+h1,h2,h3,label,p{color:#f3f4f6}
+.profile-card{background:#181b24;border:1px solid #2b3040;border-radius:12px;padding:1rem 1.1rem;margin:.45rem 0 1rem}
+[data-testid="stTextInput"] input,[data-testid="stTextArea"] textarea,[data-testid="stMultiSelect"] [data-baseweb="select"]>div{background:#181b24;color:#f3f4f6;border-color:#2b3040}
+[data-testid="stFileUploader"] section{background:#181b24;border:1px dashed #343a4a;border-radius:10px}

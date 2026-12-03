@@ -12,6 +12,7 @@ from matching.cv_parser import parse_candidate_profile
 from matching.domains.cybersecurity import CYBERSECURITY_DOMAIN
 from matching.search_profile import SearchProfile
 from matching.tailored_cv import TailoredCVError, compile_latex
+from ui.css import inject_css
 
 from .errors import user_facing_error
 from .profile_data import (
@@ -43,13 +44,7 @@ def _render_profile_app_test() -> None:
 
 
 def _style() -> None:
-    st.markdown("""
-    <style>
-    .stApp{background:#0f1117;color:#f3f4f6}.block-container{max-width:1220px;padding-top:1.2rem}
-    h1,h2,h3,label,p{color:#f3f4f6}.profile-card{background:#181b24;border:1px solid #2b3040;border-radius:12px;padding:1rem 1.1rem;margin:.45rem 0 1rem}
-    [data-testid="stTextInput"] input,[data-testid="stTextArea"] textarea,[data-testid="stMultiSelect"] [data-baseweb="select"]>div{background:#181b24;color:#f3f4f6;border-color:#2b3040}
-    [data-testid="stFileUploader"] section{background:#181b24;border:1px dashed #343a4a;border-radius:10px}
-    </style>""", unsafe_allow_html=True)
+    inject_css("profile.css")
 
 
 def candidate_preview_data(profile: CandidateProfile) -> dict[str, object]:
