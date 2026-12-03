@@ -43,9 +43,9 @@ def test_assessment_lists_exclude_details_and_detail_read_is_scoped():
         def get_json(self, path):
             params = parse_qs(urlsplit(path).query)
             calls.append(params)
-            if params['select'] == ['strengths,gaps']:
-                return [{'strengths': ['Evidence'], 'gaps': ['Gap']}]
-            if params['select'] == ['strengths,gaps,job_snapshot']:
+            if params['select'] == ['strengths,gaps,rated_at']:
+                return [{'strengths': ['Evidence'], 'gaps': ['Gap'], 'rated_at': '2026-12-03T18:12:00+00:00'}]
+            if params['select'] == ['strengths,gaps,rated_at,job_snapshot']:
                 return [{'strengths': [], 'gaps': [], 'job_snapshot': {'description': 'large'}}]
             return [{'id': 12, 'job_id': 7, 'fit_score': 80}]
 
@@ -54,7 +54,7 @@ def test_assessment_lists_exclude_details_and_detail_read_is_scoped():
     assert rows[0]['fit_score'] == 80
     assert not {'strengths', 'gaps', 'job_snapshot'} & set(calls[0]['select'][0].split(','))
     result = load_assessment_detail(client, user_id='owner', job_id=7, assessment_id=12)
-    assert result == {'fit_strengths': ('Evidence',), 'fit_gaps': ('Gap',)}
+    assert result == {'fit_strengths': ('Evidence',), 'fit_gaps': ('Gap',), 'fit_rated_at': '2026-12-03T18:12:00+00:00'}
     assert calls[-1]['user_id'] == ['eq.owner']
     assert calls[-1]['job_id'] == ['eq.7']
     assert calls[-1]['id'] == ['eq.12']

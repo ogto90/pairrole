@@ -466,6 +466,7 @@ def rate_job_with_manual_jd(
                 "fit_score": int(cached["fit_score"]),
                 "strengths": list(cached.get("strengths", [])),
                 "gaps": list(cached.get("gaps", [])),
+                "rated_at": cached.get("rated_at"),
                 "cache_hit": True,
                 "created": False,
             }
@@ -514,6 +515,7 @@ def rate_job_with_manual_jd(
             "fit_score": int(saved["fit_score"]),
             "strengths": list(saved.get("strengths", [])),
             "gaps": list(saved.get("gaps", [])),
+            "rated_at": saved.get("rated_at"),
             "cache_hit": False,
             "created": created,
         }

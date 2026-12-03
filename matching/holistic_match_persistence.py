@@ -6,6 +6,7 @@ model and deliberately does not store the derived match level.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -79,6 +80,7 @@ def persist_fit(
             {
                 "fit_score": record.fit_score, "strengths": record.strengths, "gaps": record.gaps,
                 "job_snapshot": record.job_snapshot, "model": record.model,
+                "rated_at": datetime.now(UTC).isoformat(),
             },
             prefer="return=representation",
         )

@@ -258,7 +258,7 @@ def load_assessment_detail(client: SupabaseRestClient, *, user_id: str, job_id: 
     """Read exactly the displayed assessment, scoped to its owner and job."""
     if assessment_id is None:
         return {}
-    columns = "strengths,gaps" + (",job_snapshot" if include_snapshot else "")
+    columns = "strengths,gaps,rated_at" + (",job_snapshot" if include_snapshot else "")
     query = urlencode({
         "select": columns, "id": f"eq.{assessment_id}", "user_id": f"eq.{user_id}",
         "job_id": f"eq.{job_id}", "limit": "1",
@@ -270,7 +270,8 @@ def load_assessment_detail(client: SupabaseRestClient, *, user_id: str, job_id: 
         return {}
     row = rows[0]
     detail = {"fit_strengths": tuple(row.get("strengths") or ()),
-              "fit_gaps": tuple(row.get("gaps") or ())}
+              "fit_gaps": tuple(row.get("gaps") or ()),
+              "fit_rated_at": row.get("rated_at")}
     if include_snapshot:
         detail["fit_job_snapshot"] = row.get("job_snapshot")
     return detail

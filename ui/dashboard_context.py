@@ -185,7 +185,7 @@ def save_dashboard_jobs_snapshot(user_id: str, jobs: list[DashboardJob]) -> None
 
 
 _FIT_OVERRIDE_FIELDS = {
-    "fit_score", "fit_assessment_id", "fit_fingerprint", "fit_strengths", "fit_gaps", "fit_attempt_failed",
+    "fit_score", "fit_assessment_id", "fit_fingerprint", "fit_strengths", "fit_gaps", "fit_rated_at", "fit_attempt_failed",
     "description", "description_kind",
 }
 

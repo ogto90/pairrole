@@ -457,7 +457,7 @@ def test_bulk_rating_result_is_applied_by_the_shared_update_action(monkeypatch):
     assert dashboard_bulk._apply_bulk_rating_result("user-1")
 
     assert state["fit_failed_fingerprints"] == {"19": "f" * 64}
-    assert state["bulk_rate_flash"] == {"rated": 1, "cache_hits": 0, "failed": []}
+    assert state["bulk_rate_flash"] == {"rated": 1, "score_changes": [], "cache_hits": 0, "failed": []}
     assert "bulk_rating_result" not in state
     assert "archive-select-18" not in state
     assert refreshed == []
@@ -488,7 +488,7 @@ def test_bulk_rating_poller_applies_completed_result_and_reloads_the_app(monkeyp
 
     assert "bulk_rating_task" not in state
     assert "bulk_rating_result" not in state
-    assert state["bulk_rate_flash"] == {"rated": 1, "cache_hits": 0, "failed": []}
+    assert state["bulk_rate_flash"] == {"rated": 1, "score_changes": [], "cache_hits": 0, "failed": []}
     assert reruns == [{"scope": "app"}]
 
 
@@ -1051,6 +1051,7 @@ def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypa
         "fit_score": 82,
         "fit_strengths": ("Owned security program",),
         "fit_gaps": ("Limited cloud depth",),
+        "fit_rated_at": None,
         "fit_attempt_failed": False,
         "fit_assessment_id": None,
         "fit_fingerprint": "f" * 64,
@@ -1102,8 +1103,31 @@ def test_bulk_rating_uses_existing_fit_path_only_for_ready_jobs(monkeypatch):
     assert failed == []
     assert calls == [{
         "user_id": "user-1", "cv_version_id": 3, "candidate_profile_id": 7,
-        "job_id": 10, "jd_text": "Full JD",
+        "job_id": 10, "jd_text": "Full JD", "refresh": False,
     }]
+
+
+def test_rate_selected_rerates_already_rated_listings(monkeypatch):
+    from dataclasses import replace
+
+    calls = []
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd",
+        lambda client, **kwargs: calls.append(kwargs) or {"fit_score": 55, "cache_hit": False},
+    )
+    patch_dashboard(monkeypatch, "_hydrate_dashboard_job", lambda _client, **kwargs: kwargs["job"])
+    unrated = DashboardJob(
+        id=10, source="manual", company="Acme", title="Security Lead", location=None,
+        remote_scope=None, source_url=None, application_url=None, availability_status="active",
+        verification_status="verified", review_status="new", posted_at=None, first_seen_at=None,
+        last_seen_at=None, fit_score=None, fit_assessment_id=None, is_manual=True,
+        description="Full JD", description_kind="full",
+    )
+    rated = replace(unrated, id=12, review_status="rated", fit_score=42, fit_assessment_id=5)
+    # One Rate selected: unrated listings use the cache, rated ones get a fresh rating.
+    completed, _, failed = rate_jobs([unrated, rated], object(), user_id="user-1", cv_version_id=3,
+                                     candidate_profile_id=7, failed_fingerprints={})
+    assert [job.id for job in completed] == [10, 12] and failed == []
+    assert [(call["job_id"], call["refresh"]) for call in calls] == [(10, False), (12, True)]
 
 
 def test_bulk_rating_reports_progress_in_small_batches(monkeypatch):
@@ -1421,3 +1445,63 @@ def test_rerate_button_requests_a_fresh_rating(monkeypatch):
     )
     _retry_rating(row, object(), "user-1", 3, 7, {}, refresh=True)
     assert calls[0]["refresh"] is True
+
+
+def test_rerate_message_shows_old_and_new_scores():
+    from ui.dashboard_cards import rerate_message
+
+    assert rerate_message("Acme", "Security Lead", 68, 68) == "Acme — Security Lead re-rated: 68 (unchanged)."
+    assert rerate_message("Acme", "Security Lead", 74, 68) == "Acme — Security Lead re-rated: 74 → 68."
+
+
+def test_rated_at_is_shown_in_local_time_and_ignores_bad_values():
+    from ui.dashboard_cards import _format_rated_at
+
+    assert _format_rated_at(None) is None and _format_rated_at("not a time") is None
+    formatted = _format_rated_at("2026-12-03T18:12:00+00:00")
+    assert formatted is not None and formatted.endswith(":12") and "2026" in formatted
+
+
+def test_single_rerate_records_the_score_change_and_rating_time(monkeypatch):
+    state = {}
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd",
+        lambda *args, **kwargs: {"fit_score": 61, "strengths": [], "gaps": [], "rated_at": "2026-12-03T18:12:00+00:00"})
+    patch_dashboard(monkeypatch, "_refresh_listing_summary_after_action", lambda _client, **kwargs: None)
+    patch_dashboard(monkeypatch, "_hydrate_dashboard_job", lambda _client, **kwargs: kwargs["job"])
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
+        session_state=state, spinner=lambda *_: nullcontext(), rerun=lambda **kwargs: None,
+        error=lambda *_: pytest.fail("unexpected dashboard error"),
+    ))
+    row = DashboardJob(
+        id=13, source="manual", company="Acme", title="Security Lead", location=None,
+        remote_scope=None, source_url=None, application_url=None, availability_status="active",
+        verification_status="verified", review_status="rated", posted_at=None, first_seen_at=None,
+        last_seen_at=None, fit_score=74, fit_assessment_id=5, fit_fingerprint="f" * 64,
+        description="A complete job description", description_kind="full", is_manual=True,
+    )
+    _retry_rating(row, object(), "user-1", 3, 7, {}, refresh=True)
+    assert state["rerate_flash"] == "Acme — Security Lead re-rated: 74 → 61."
+    assert _dashboard_job_overrides("user-1", 13)["fit_rated_at"] == "2026-12-03T18:12:00+00:00"
+
+
+def test_bulk_rerate_reports_each_score_change(monkeypatch):
+    from dataclasses import replace
+
+    from ui.dashboard_bulk import _run_bulk_rating_task
+
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd",
+        lambda client, **kwargs: {"fit_score": 50 if kwargs["job_id"] == 20 else 42, "rated_at": "2026-12-03T18:12:00+00:00"})
+    patch_dashboard(monkeypatch, "_hydrate_dashboard_job", lambda _client, **kwargs: kwargs["job"])
+    rated = DashboardJob(
+        id=20, source="manual", company="Acme", title="Security Lead", location=None,
+        remote_scope=None, source_url=None, application_url=None, availability_status="active",
+        verification_status="verified", review_status="rated", posted_at=None, first_seen_at=None,
+        last_seen_at=None, fit_score=42, fit_assessment_id=5, is_manual=True,
+        description="Full JD", description_kind="full",
+    )
+    result = _run_bulk_rating_task(
+        [rated, replace(rated, id=21, company="Example Corp")], object(), user_id="user-1",
+        cv_version_id=3, candidate_profile_id=7, failed_fingerprints={},
+    )
+    assert result["score_changes"] == [("Acme", "Security Lead", 42, 50), ("Example Corp", "Security Lead", 42, 42)]
+    assert result["fit_results"][20]["fit_rated_at"] == "2026-12-03T18:12:00+00:00"
