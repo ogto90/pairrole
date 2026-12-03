@@ -8,11 +8,11 @@ import hashlib
 import hmac
 import json
 import os
-from pathlib import Path
 import secrets
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / ".local-supabase"

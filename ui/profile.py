@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+
 import streamlit as st
 
 from matching.candidate_profile import CandidateProfile
@@ -11,10 +12,17 @@ from matching.cv_parser import parse_candidate_profile
 from matching.domains.cybersecurity import CYBERSECURITY_DOMAIN
 from matching.search_profile import SearchProfile
 from matching.tailored_cv import TailoredCVError, compile_latex
+
 from .errors import user_facing_error
 from .profile_data import (
-    EMPLOYMENT_TYPES, SENIORITY, load_profile_context,
-    parse_line_values, save_and_parse_base_cv, save_job_preferences, search_profile_model, validate_latex_upload,
+    EMPLOYMENT_TYPES,
+    SENIORITY,
+    load_profile_context,
+    parse_line_values,
+    save_and_parse_base_cv,
+    save_job_preferences,
+    search_profile_model,
+    validate_latex_upload,
 )
 
 
@@ -128,7 +136,7 @@ def _render_preferences(client: SupabaseRestClient, user_id: str, row: dict | No
         st.error("An employment type cannot be both accepted and excluded.")
         return
     try:
-        saved = save_job_preferences(client, user_id=user_id, row=row, definition_updates={
+        save_job_preferences(client, user_id=user_id, row=row, definition_updates={
             "target_titles": parse_line_values(titles),
             "target_terms": parse_line_values(terms),
             "excluded_titles": parse_line_values(excluded_titles),
@@ -232,7 +240,7 @@ def render_profile(client: SupabaseRestClient, *, user_id: str) -> None:
                         client, user_id=user_id, filename=upload.name, data=upload.getvalue(),
                         parser=_parse_uploaded_cv, model=os.getenv("OPENAI_MODEL", "gpt-6-luna"),
                     )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - UI boundary: the previous CV stays active
                 st.error(f"CV replacement failed. The previous active CV and profile were preserved. {user_facing_error(exc)}")
             else:
                 if cv:

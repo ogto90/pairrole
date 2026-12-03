@@ -1,7 +1,7 @@
 """Linux-only, fail-closed execution boundary for untrusted CV LaTeX."""
 
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 
 def sandbox_command(compiler: str, workdir: Path) -> tuple[list[str], dict[str, str]]:

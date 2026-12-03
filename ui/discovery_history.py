@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
-
 
 VIENNA = ZoneInfo("Europe/Vienna")
 
@@ -51,7 +50,7 @@ def format_discovery_started_at(value: str) -> str:
     except (AttributeError, TypeError, ValueError):
         return "time unavailable"
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     local = parsed.astimezone(VIENNA)
     return f"{local.day} {local:%b %Y, %H:%M %Z}"
 

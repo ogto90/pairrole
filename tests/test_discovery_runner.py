@@ -1,6 +1,8 @@
 import json
-import pytest
+from datetime import UTC
 from unittest.mock import patch
+
+import pytest
 
 from ui.discovery_runner import format_elapsed, read_discovery_status, start_discovery
 
@@ -44,12 +46,12 @@ def test_start_discovery_requires_and_forwards_resolved_user_id(monkeypatch, tmp
 
 
 def _running_status(path, **fields):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     age = fields.pop("age", timedelta(minutes=1))
     status = {
         "run_id": "run-1", "status": "running", "stage": "broad search",
-        "started_at": (datetime.now(timezone.utc) - age).isoformat(), **fields,
+        "started_at": (datetime.now(UTC) - age).isoformat(), **fields,
     }
     path.write_text(json.dumps(status), encoding="utf-8")
 

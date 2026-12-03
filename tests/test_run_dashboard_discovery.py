@@ -80,11 +80,12 @@ def _configure_launcher(monkeypatch, tmp_path, *, status_file=None, fake_run=Non
     ])
 
     if fake_run is None:
-        fake_run = lambda _command, **_kwargs: SimpleNamespace(
-            returncode=0,
-            stdout=json.dumps({"mode": "broad", "stats": {"new_jobs": 3}}),
-            stderr="",
-        )
+        def fake_run(_command, **_kwargs):
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"mode": "broad", "stats": {"new_jobs": 3}}),
+                stderr="",
+            )
 
     def run(command, **kwargs):
         commands.append((command, kwargs))
@@ -130,8 +131,6 @@ def test_dashboard_runner_executes_only_the_combined_broad_pass(monkeypatch, tmp
 
 
 def test_fresh_github_runner_initializes_status_before_starting_discovery(monkeypatch, tmp_path):
-    import scripts.run_dashboard_discovery as runner
-
     status_file = tmp_path / "runner-temp" / "discovery-status.json"
     observed = []
 

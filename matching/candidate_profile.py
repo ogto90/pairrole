@@ -14,7 +14,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-
 CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION = "2.0"
 
 
@@ -54,7 +53,7 @@ class DateRange(BaseModel):
     end: date | None = None
 
     @model_validator(mode="after")
-    def dates_are_ordered(self) -> "DateRange":
+    def dates_are_ordered(self) -> DateRange:
         if self.start and self.end and self.end < self.start:
             raise ValueError("date range end cannot precede start")
         return self
@@ -94,7 +93,7 @@ class Capability(BaseModel):
     notes: str | None = None
 
     @model_validator(mode="after")
-    def enforce_conservative_evidence(self) -> "Capability":
+    def enforce_conservative_evidence(self) -> Capability:
         weak_types = {
             EvidenceType.SKILLS_ONLY,
             EvidenceType.FUNDAMENTALS,
@@ -155,7 +154,7 @@ class ToolPlatform(BaseModel):
     notes: str | None = None
 
     @model_validator(mode="after")
-    def tools_are_not_inflated(self) -> "ToolPlatform":
+    def tools_are_not_inflated(self) -> ToolPlatform:
         if self.evidence_level > EvidenceLevel.WEAK and not self.evidence_refs:
             raise ValueError("tool evidence above level 1 requires provenance references")
         if self.evidence_level <= EvidenceLevel.WEAK and self.professional_experience:
@@ -224,7 +223,7 @@ class CandidateProfile(BaseModel):
     evidence_provenance: list[EvidenceItem] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def all_references_resolve(self) -> "CandidateProfile":
+    def all_references_resolve(self) -> CandidateProfile:
         evidence_ids = {item.id for item in self.evidence_provenance}
         if len(evidence_ids) != len(self.evidence_provenance):
             raise ValueError("evidence provenance IDs must be unique")

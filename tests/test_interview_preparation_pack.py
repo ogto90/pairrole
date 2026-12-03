@@ -1,22 +1,37 @@
 from __future__ import annotations
 
-from copy import deepcopy
 import json
+from copy import deepcopy
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
-from types import SimpleNamespace
 from pydantic import ValidationError
 
 from matching.interview_preparation import create_interview_preparation
 from matching.interview_preparation_pack import (
-    CompanyFact, CompanyIntelligence, FinalBriefing, InterviewerQuestion, InterviewQuestion,
-    JobAnalysis, PreparationPack, Requirement, ExperienceMap, StudyTopic,
-    CandidateTalkingPoint, PackGenerationError, is_safe_citation_url, _source_identifier, current_source_fingerprint,
-    OpenAIResponsesAdapter, generate_preparation_pack, get_saved_pack, source_fingerprint,
+    CandidateTalkingPoint,
+    CompanyFact,
+    CompanyIntelligence,
+    ExperienceMap,
+    FinalBriefing,
+    InterviewerQuestion,
+    InterviewQuestion,
+    JobAnalysis,
+    OpenAIResponsesAdapter,
+    PackGenerationError,
+    PreparationPack,
+    Requirement,
+    StudyTopic,
+    _source_identifier,
+    current_source_fingerprint,
+    generate_preparation_pack,
+    get_saved_pack,
+    is_safe_citation_url,
+    source_fingerprint,
 )
-from tests.test_interview_preparation import FakeClient, USER
+from tests.test_interview_preparation import USER, FakeClient
 
 
 class StreamManager:

@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import PurePosixPath
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlencode
-from uuid import UUID
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import streamlit as st
 
@@ -204,7 +204,7 @@ def _rollback_activation(
     for operation in operations:
         try:
             operation()
-        except Exception:
+        except Exception:  # noqa: BLE001 - attempt every rollback step, then report
             succeeded = False
     return succeeded
 
@@ -279,23 +279,23 @@ def save_and_parse_base_cv(
                 raise PersistenceError("The new CV/Profile pair failed read-back verification; the previous pair was restored.")
             raise PersistenceError("CV/Profile read-back failed and rollback could not be fully verified; inspect this user's Profile before continuing.")
         return {"cv_version_id": cv_id, "candidate_profile_id": profile_id, "input_sha256": sha256_bytes(data)}
-    except Exception:
+    except Exception:  # noqa: BLE001 - clean up on any failure, then re-raise
         if cv_row is None:
             try:
                 client.delete_storage_object(CV_BUCKET, path)
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort cleanup; the original error is re-raised
                 pass
         elif profile_id is None and not activation_started:
             # A rejected/failed parse must not leave a misleading CV generation behind.
             try:
                 client.delete_storage_object(CV_BUCKET, path)
-            except Exception:
-                raise PersistenceError("CV parsing failed; the previous pair remains active, but the inactive uploaded file could not be cleaned up.")
+            except Exception as cleanup_exc:  # noqa: BLE001 - any cleanup failure gets one clear message
+                raise PersistenceError("CV parsing failed; the previous pair remains active, but the inactive uploaded file could not be cleaned up.") from cleanup_exc
             try:
                 client.request(
                     "DELETE",
                     f"/rest/v1/cv_versions?id=eq.{cv_row['id']}&user_id=eq.{user_id}&is_active=eq.false",
                 )
-            except Exception:
-                raise PersistenceError("CV parsing failed; the uploaded file was removed but the inactive draft row could not be cleaned up.")
+            except Exception as cleanup_exc:  # noqa: BLE001 - any cleanup failure gets one clear message
+                raise PersistenceError("CV parsing failed; the uploaded file was removed but the inactive draft row could not be cleaned up.") from cleanup_exc
         raise

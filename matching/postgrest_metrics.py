@@ -1,9 +1,9 @@
 """Content-free response-body measurements, not Supabase billing counters."""
-from datetime import datetime, timezone
 import json
 import logging
 import os
 import re
+from datetime import UTC, datetime
 from threading import Lock
 
 _LOGGER = logging.getLogger('pairrole.postgrest_metrics')
@@ -46,7 +46,7 @@ def record_response(method: str, path: str, status: int, response_bytes: int) ->
         return
     _LOGGER.info(json.dumps({
         'event': 'postgrest_response', 'runtime': 'python',
-        'timestamp': datetime.now(timezone.utc).isoformat(),
+        'timestamp': datetime.now(UTC).isoformat(),
         'endpoint': endpoint, 'method': method, 'operation': operation,
         'status': status, 'requests': 1, 'response_body_bytes': response_bytes,
     }, separators=(',', ':')))

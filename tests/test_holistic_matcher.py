@@ -20,7 +20,6 @@ from matching.holistic_matcher import (
     project_job_for_fit,
 )
 
-
 PROFILE = representative_profile()
 JOB = VerifiedJob(
     title="Application Security Engineer",

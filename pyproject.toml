@@ -1,0 +1,38 @@
+# Tool configuration only: PairRole is an application, not an installable package.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = [".agents", "supabase", "deploy"]
+
+[tool.ruff.lint]
+select = [
+    "E4", "E7", "E9",  # pycodestyle errors that are not formatting
+    "F",               # pyflakes
+    "I",               # import sorting
+    "B",               # bugbear
+    "UP",              # pyupgrade
+    "BLE",             # blind except
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests may catch everything to assert on failure paths.
+"tests/**" = ["BLE001"]
+# These put the repo or scripts folder on sys.path before importing from it.
+"scripts/build_dashboard_summaries.py" = ["E402"]
+"tests/test_local_migration_guards.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["matching"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+
+[tool.coverage.run]
+source = ["matching", "ui", "scripts", "app.py"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true

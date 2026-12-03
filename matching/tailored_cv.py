@@ -13,16 +13,15 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from openai import OpenAI, APIStatusError, APIConnectionError, APITimeoutError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
 from .candidate_profile import CandidateProfile
 from .candidate_profile_persistence import PersistenceError, SupabaseRestClient, sha256_bytes
-from .tailored_cv_expiration import artifacts_available
-from .holistic_matcher import CandidateProjection, VerifiedJob, project_candidate
 from .cv_skills_latex import SKILL_ITEM_RE, skills_section_spans
+from .holistic_matcher import CandidateProjection, VerifiedJob, project_candidate
 from .latex_sandbox import sandbox_command
-
+from .tailored_cv_expiration import artifacts_available
 
 # Prompt semantics are part of the tailoring cache identity. Bump this when
 # the preservation policy changes so older artifacts are not reused under the
@@ -828,7 +827,7 @@ def generate_or_reuse_tailored_cv(
                     client, user_id=user_id, job_id=job_id,
                     source_cv_version_id=base.id, fingerprint=fingerprint,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - any read failure leaves the outcome unknown
                 raise PersistenceError("CV save outcome is unknown. Uploaded artifacts were retained for recovery.") from None
             if len(committed) != 1 or not artifacts_available(committed[0]):
                 raise PersistenceError("CV save outcome is unknown. Uploaded artifacts were retained for recovery.") from None
@@ -838,13 +837,13 @@ def generate_or_reuse_tailored_cv(
                 if path not in winner_paths:
                     try:
                         client.delete_storage_object(bucket, path)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - best-effort cleanup of the losing attempt
                         pass
             own_attempt = winner.get("tex_file_path") == tex_path and winner.get("pdf_file_path") == pdf_path
             return {"row": winner, "cache_hit": not own_attempt, "created": own_attempt}
         for path in (tex_path, pdf_path):
             try:
                 client.delete_storage_object(bucket, path)
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort cleanup; the original error is re-raised
                 pass
         raise

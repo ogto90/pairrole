@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from ..cv_normalizer import ExtractedCandidateProfile, ExtractedCapability, ExtractedEvidence
 from ..candidate_profile import EvidenceOrigin
+from ..cv_normalizer import ExtractedCandidateProfile, ExtractedCapability, ExtractedEvidence
 
 
 class CybersecurityDomainRules:

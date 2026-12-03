@@ -1,9 +1,8 @@
 import pytest
 
-from matching.tailored_cv_diff import compare_cv_sources, extract_cv_units, render_word_changes
 from matching.candidate_profile_persistence import ActiveBaseCV, PersistenceError
+from matching.tailored_cv_diff import compare_cv_sources, extract_cv_units, render_word_changes
 from ui.cv_diff import load_diff_context
-
 
 BASE = r"""\documentclass{article}
 \begin{document}

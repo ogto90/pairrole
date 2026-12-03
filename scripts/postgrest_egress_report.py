@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Aggregate content-free app/discovery logs: python scripts/postgrest_egress_report.py LOG..."""
 import argparse
-from collections import defaultdict
 import json
+from collections import defaultdict
 
 
 def aggregate(lines):

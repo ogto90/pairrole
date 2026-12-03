@@ -6,7 +6,6 @@ import pytest
 from matching.job_eligibility import assess_discovered_job
 from matching.work_model import classify_work_model
 
-
 CASES = json.loads((Path(__file__).parent / "fixtures" / "work_model_cases.json").read_text())
 PROFILE = {"definition": {"remote_only": True, "work_models": ["remote"], "allowed_regions": ["Austria", "Europe", "worldwide"]}}
 

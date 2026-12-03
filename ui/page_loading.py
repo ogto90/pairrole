@@ -1,12 +1,12 @@
 """Session-scoped background reads; workers never access Streamlit state."""
 
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import streamlit as st
-
 
 _READ_EXECUTOR = ThreadPoolExecutor(max_workers=3, thread_name_prefix="page-read")
 PENDING = object()
@@ -27,7 +27,7 @@ def _load_positions_cached(
     state = {"fit_failed_fingerprints": dict(failed_fingerprints)}
     # Start the cursor before reading so external writes during this load are
     # included in the next incremental change check.
-    change_cursor = (datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat()
+    change_cursor = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
     context = _load_dashboard_context_rows(_client, user_id, ui_state=state)
     state.pop("fit_failed_fingerprints", None)
     return context, state, change_cursor

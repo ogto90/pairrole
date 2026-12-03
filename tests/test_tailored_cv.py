@@ -1,33 +1,32 @@
 import hashlib
 import json
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from pydantic import ValidationError
-from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
-from tests.latex_sandbox_support import bubblewrap_namespace_unavailable_reason
 
 from matching.candidate_profile import representative_profile
-from matching.holistic_matcher import DEFAULT_MODEL, VerifiedJob, candidate_projection_sha256
 from matching.candidate_profile_persistence import ActiveBaseCV
+from matching.holistic_matcher import DEFAULT_MODEL, VerifiedJob, candidate_projection_sha256
 from matching.tailored_cv import (
-    TailoredCVError,
-    TailoredCVOutput,
-    TailoringInput,
     TAILORED_CV_FINGERPRINT_VERSION,
     TAILORED_CV_REASONING_EFFORT,
     TAILORED_CV_REASONING_MODE,
-    TAILORING_PROMPT,
     TAILORED_CV_VERSION,
+    TAILORING_PROMPT,
+    TailoredCVError,
+    TailoredCVOutput,
+    TailoringInput,
     build_tailoring_input,
     compile_latex,
-    generate_tailored_latex,
     generate_or_reuse_tailored_cv,
-    tailoring_fingerprint,
+    generate_tailored_latex,
     sanitize_latex_source,
+    tailoring_fingerprint,
     validate_tailored_latex,
 )
-
+from tests.latex_sandbox_support import bubblewrap_namespace_unavailable_reason
 
 BASE = r"""\documentclass{article}
 \usepackage{hyperref}
@@ -99,7 +98,10 @@ def test_tailoring_fingerprint_is_stable_and_changes_for_new_inputs():
     )
 
 
-def legacy_tailoring_fingerprint(profile, job, *, base_cv_bytes=BASE.encode(), version=TAILORED_CV_VERSION, model=DEFAULT_MODEL):
+BASE_BYTES = BASE.encode()
+
+
+def legacy_tailoring_fingerprint(profile, job, *, base_cv_bytes=BASE_BYTES, version=TAILORED_CV_VERSION, model=DEFAULT_MODEL):
     payload = {
         "base_cv_sha256": hashlib.sha256(base_cv_bytes).hexdigest(),
         "candidate_projection_sha256": candidate_projection_sha256(profile),
@@ -593,6 +595,7 @@ def test_tailoring_provider_errors_are_actionable_and_redacted(status, code, exp
 def test_tailoring_transport_and_unknown_errors_are_redacted():
     import httpx2 as httpx  # openai>=3 builds on httpx2, not httpx
     from openai import APIConnectionError, APITimeoutError
+
     from matching.tailored_cv import tailoring_request_error
 
     request = httpx.Request("POST", "https://api.openai.com/v1/responses")

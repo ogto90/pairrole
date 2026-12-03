@@ -1,5 +1,4 @@
-from ui import page_loading
-from ui import profile_data
+from ui import page_loading, profile_data
 
 
 def test_positions_read_model_is_cached_for_short_session_window(monkeypatch):

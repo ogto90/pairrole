@@ -1,10 +1,9 @@
-from pathlib import Path
 import os
 import subprocess
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
-
 
 SQL = (Path(__file__).resolve().parents[1] / "supabase/migrations/20261027120937_interview_preparation_packs.sql").read_text()
 

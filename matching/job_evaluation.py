@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from enum import StrEnum
-from typing import Any, Iterable
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .candidate_profile import CandidateProfile, Capability, EvidenceLevel, EvidenceType
+from .candidate_profile import CandidateProfile, Capability, EvidenceType
 from .search_profile import SearchProfile
-
 
 JOB_EVALUATION_SYSTEM_PROMPT = """You extract atomic job requirements and map them to a validated candidate profile.
 Return only the structured schema. Keep materially different requirements separate,
@@ -77,7 +77,7 @@ class JobRequirement(BaseModel):
         return IMPORTANCE_WEIGHTS[self.importance]
 
     @model_validator(mode="after")
-    def validate_requirement(self) -> "JobRequirement":
+    def validate_requirement(self) -> JobRequirement:
         if self.explicitly_mandatory and self.importance not in {
             RequirementImportance.HARD,
             RequirementImportance.CORE,
@@ -97,7 +97,7 @@ class JobRequirementExtraction(BaseModel):
     extraction_notes: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def requirements_are_unique(self) -> "JobRequirementExtraction":
+    def requirements_are_unique(self) -> JobRequirementExtraction:
         ids = [item.id for item in self.requirements]
         if len(ids) != len(set(ids)):
             raise ValueError("requirement IDs must be unique")
@@ -181,7 +181,7 @@ class StructuredJobInterpretation(BaseModel):
     extraction_notes: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def mapping_ids_are_known_and_unique(self) -> "StructuredJobInterpretation":
+    def mapping_ids_are_known_and_unique(self) -> StructuredJobInterpretation:
         JobRequirementExtraction(requirements=self.requirements)
         requirement_ids = {item.id for item in self.requirements}
         mapping_ids = [item.requirement_id for item in self.mappings]
@@ -313,7 +313,7 @@ class JobForEvaluation(BaseModel):
     description_kind: str = "full"
 
     @model_validator(mode="after")
-    def usable_description(self) -> "JobForEvaluation":
+    def usable_description(self) -> JobForEvaluation:
         if self.description_kind not in {"full", "snippet", "missing"}:
             raise ValueError("description_kind must be full, snippet, or missing")
         if self.description_kind == "missing":

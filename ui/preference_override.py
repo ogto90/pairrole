@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from urllib.parse import urlencode
-from typing import Iterable
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
-
 
 PREFERENCE_FIELDS = frozenset({"role", "location", "employment_type", "seniority"})
 
@@ -39,7 +38,7 @@ def save_preference_override(
     selected = sorted(set(fields) & PREFERENCE_FIELDS)
     if not selected:
         raise ValueError("Select at least one listing decision to accept.")
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     client.json_request(
         "POST", "/rest/v1/user_job_preference_overrides?on_conflict=user_id,job_id",
         {"user_id": user_id, "job_id": int(job_id), "overridden_preferences": selected,
@@ -54,6 +53,6 @@ def remove_preference_override(
     params = urlencode({"user_id": f"eq.{user_id}", "job_id": f"eq.{int(job_id)}"})
     client.json_request(
         "PATCH", f"/rest/v1/user_job_preference_overrides?{params}",
-        {"is_active": False, "updated_at": datetime.now(timezone.utc).isoformat()},
+        {"is_active": False, "updated_at": datetime.now(UTC).isoformat()},
         prefer="return=minimal",
     )

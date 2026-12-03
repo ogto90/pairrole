@@ -6,7 +6,6 @@ from matching.holistic_match_planning import (
 )
 from matching.search_profile import SearchProfile
 
-
 PROFILE = representative_profile()
 PROFILE_ID = 7
 SEARCH = SearchProfile(

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import re
 import unicodedata
-from typing import Iterable
+from collections.abc import Iterable
+from dataclasses import replace
 
 import streamlit as st
 

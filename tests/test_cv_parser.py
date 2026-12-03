@@ -1,9 +1,8 @@
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
 
-from matching.candidate_profile import CandidateProfile, representative_profile
+from matching.candidate_profile import representative_profile
 from matching.cv_normalizer import ExtractedCandidateProfile, extracted_from_profile
 from matching.cv_parser import (
     CVParseDiagnostics,

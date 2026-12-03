@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import unicodedata
 
-
 PAGE_HEADINGS = frozenset({
     "about us", "about the role", "about the company", "the role", "job description",
     "careers", "join us", "who we are", "what you will do", "what youll do",

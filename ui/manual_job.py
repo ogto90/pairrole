@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from matching.job_metadata import PAGE_HEADINGS, SCOPE_OR_NAV_COMPANIES, normalize_metadata
+
 from .errors import user_facing_error
 from .manual_jd import ManualJDOperationError, rate_job_with_manual_jd, validate_manual_jd
 

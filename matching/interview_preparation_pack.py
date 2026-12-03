@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
 import hashlib
 import json
 import logging
 import os
+from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from matching.candidate_profile import CandidateProfile
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from matching.interview_preparation import get_interview_preparation
-
 
 PACK_SCHEMA_VERSION = "1.0"
 PROMPT_VERSION = "interview-preparation-pack-2"
@@ -196,7 +195,7 @@ class OpenAIResponsesAdapter:
         title = str(raw.get("title") or raw.get("url") or "Source")[:300]
         source_id = _source_identifier(url, title)
         sources[source_id] = {"id": source_id, "title": title, "url": url,
-                              "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                              "retrieved_at": datetime.now(UTC).isoformat(),
                               "published_at": raw.get("published_date")}
 
     def generate(self, prompt: str, cv_artifact: dict[str, Any] | None) -> tuple[PreparationPack, dict[str, Any]]:
@@ -308,7 +307,7 @@ def _profile_evidence(snapshot: dict[str, Any] | None) -> tuple[dict[str, Any], 
         return {}, set()
     try:
         profile = CandidateProfile.model_validate(snapshot["profile_json"])
-    except Exception:
+    except ValidationError:
         return {}, set()
     evidence = profile.model_dump(mode="json")
     evidence["summary"] = evidence["summary"][:2500]
@@ -408,7 +407,7 @@ def _retrieve_cv(client: SupabaseRestClient, prep: dict[str, Any]) -> tuple[dict
         warnings.append("CandidateProfile/CV provenance does not match or cannot be verified; profile evidence is disclosed separately.")
     try:
         data = client.download_storage_object(str(cv.get("snapshot_bucket") or "cv-artifacts"), str(cv["snapshot_path"]))
-    except Exception:
+    except Exception:  # noqa: BLE001 - a missing CV is reported as a warning, not a failure
         warnings.append("The private submitted-CV artifact could not be retrieved; generation continues without CV content.")
         return None, warnings
     expected = cv.get("sha256")
@@ -506,7 +505,7 @@ def generate_preparation_pack(client: SupabaseRestClient, *, user_id: str, prepa
         pack.generation_disclosures = list(dict.fromkeys(warnings))[:16]
         pack.candidate_evidence_catalog = _candidate_evidence_catalog(profile, source.get("cv"))
         payload = pack.model_dump(mode="json")
-        generated_at = datetime.now(timezone.utc).isoformat()
+        generated_at = datetime.now(UTC).isoformat()
         usage = {key: research_usage.get(key, 0) + generation_usage.get(key, 0)
                  for key in ("input_tokens", "output_tokens", "total_tokens")}
         if not sources:
@@ -532,7 +531,7 @@ def generate_preparation_pack(client: SupabaseRestClient, *, user_id: str, prepa
                 "p_user_id": user_id, "p_preparation_id": preparation_id,
                 "p_attempt_key": attempt_key, "p_failure_code": code,
             })
-        except Exception:
+        except Exception:  # noqa: BLE001 - best effort; the original error is re-raised below
             pass
         if isinstance(exc, (PackGenerationError, PersistenceError)):
             raise

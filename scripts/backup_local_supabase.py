@@ -17,7 +17,7 @@ from matching.artifact_lifecycle_lock import artifact_lifecycle_lock
 def main():
     job_environment()  # Fail closed before cutover or if the target is misconfigured.
     os.umask(0o077)
-    folder = STATE / "backups" / datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    folder = STATE / "backups" / datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
     folder.mkdir(parents=True, mode=0o700)
     # Coordinate with the app's document cleanup so referenced files survive the snapshot.
     with artifact_lifecycle_lock(LOCAL_URL, timeout=60):

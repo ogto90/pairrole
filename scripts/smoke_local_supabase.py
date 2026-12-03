@@ -5,14 +5,14 @@ import json
 import sys
 from uuid import uuid4
 
-from local_supabase_storage import LOCAL_URL, ROOT, STATE, read_env, object_path
 from local_supabase_database import sql
+from local_supabase_storage import LOCAL_URL, ROOT, STATE, object_path, read_env
 from prepare_local_supabase import jwt
 
 sys.path.insert(0, str(ROOT))
-from matching.candidate_profile_persistence import SupabaseRestClient, PersistenceError
-from ui.profile_data import load_profile_context
+from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from ui.dashboard_summary import fetch_dashboard_page
+from ui.profile_data import load_profile_context
 
 
 def main():

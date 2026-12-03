@@ -1,7 +1,21 @@
-from dataclasses import replace
 import hashlib
+from dataclasses import replace
 
-from ui.dashboard_data import DashboardJob, application_view_jobs, can_archive_job, can_rate_job, can_select_job, filter_dashboard_jobs, group_application_jobs, group_archive_jobs, group_dashboard_jobs, job_pdf_filename, merge_dashboard_rows, paginate_job_groups, sort_dashboard_jobs
+from ui.dashboard_data import (
+    DashboardJob,
+    application_view_jobs,
+    can_archive_job,
+    can_rate_job,
+    can_select_job,
+    filter_dashboard_jobs,
+    group_application_jobs,
+    group_archive_jobs,
+    group_dashboard_jobs,
+    job_pdf_filename,
+    merge_dashboard_rows,
+    paginate_job_groups,
+    sort_dashboard_jobs,
+)
 
 
 def test_job_pdf_filename_uses_company_and_title_without_redundant_suffix():
@@ -831,6 +845,7 @@ def test_work_model_unclear_is_distinct_from_location_unclear():
 def test_not_actionable_render_is_read_only(monkeypatch):
     from contextlib import nullcontext
     from types import SimpleNamespace
+
     import ui.dashboard as dashboard
 
     class Client:
@@ -1040,8 +1055,8 @@ def test_company_override_resolves_metadata_quality_without_changing_current_fit
 
 
 def test_inline_metadata_controls_render_without_writes_for_discovered_manual_and_suspicious_cards(monkeypatch):
-    from contextlib import nullcontext
     from types import SimpleNamespace
+
     import ui.dashboard as dashboard
 
     class Column:
@@ -1086,6 +1101,7 @@ def test_inline_metadata_controls_render_without_writes_for_discovered_manual_an
 
 def test_metadata_edit_only_opens_inline_editor_without_app_rerun_or_write(monkeypatch):
     from types import SimpleNamespace
+
     import ui.dashboard as dashboard
 
     class Column:

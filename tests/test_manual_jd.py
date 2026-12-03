@@ -8,18 +8,17 @@ from matching.holistic_matcher import HOLISTIC_FIT_SYSTEM_PROMPT, HolisticFitOut
 from ui.manual_jd import (
     MAX_MANUAL_JD_CHARS,
     MIN_MANUAL_JD_CHARS,
+    ManualEmploymentTypeDecisionRequired,
     ManualJDOperationError,
     ManualJDReviewRequired,
-    ManualEmploymentTypeDecisionRequired,
-    manual_jd_sha256,
     ManualJDValidationError,
-    normalize_manual_jd,
     load_manual_job_context,
+    manual_jd_sha256,
+    normalize_manual_jd,
     rate_job_with_manual_jd,
     save_employment_type_decision,
     validate_manual_jd,
 )
-
 
 VALID_JD = "Responsibilities: build secure systems and partner with engineering. The role requires experience, and you will work with our team to build products. " * 5
 CONTRACT_JD = VALID_JD + " This is a contract position."

@@ -1,7 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
-
-import pytest
 
 from matching.candidate_profile_persistence import PersistenceError
 from matching.tailored_cv_expiration import (
@@ -10,8 +8,7 @@ from matching.tailored_cv_expiration import (
     run_tailored_cv_cleanup,
 )
 
-
-NOW = datetime(2026, 10, 4, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 4, tzinfo=UTC)
 
 
 def test_expiration_policy_distinguishes_unapplied_active_and_terminal():

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import streamlit as st
 
 from .dashboard_data import DashboardJob
@@ -20,7 +21,7 @@ def _format_finished(value: str | None) -> str:
     except (TypeError, ValueError):
         return "date unknown"
     if finished.tzinfo is None:
-        finished = finished.replace(tzinfo=timezone.utc)
+        finished = finished.replace(tzinfo=UTC)
     return finished.astimezone().strftime("%d %b %Y %H:%M")
 
 
@@ -89,7 +90,7 @@ def _render_discovery_summary(stats: dict) -> None:
         ("Live status uncertain", "unknown"),
     )
     columns = st.columns(4)
-    for column, (label, key) in zip(columns, outcomes):
+    for column, (label, key) in zip(columns, outcomes, strict=False):
         column.metric(label, _discovery_count(stats, key))
     st.caption("New listings are records created by this search. Review counts describe different outcomes and may overlap.")
 
@@ -110,7 +111,7 @@ def _render_discovery_summary(stats: dict) -> None:
         )
         for start in range(0, len(metrics), 4):
             columns = st.columns(4)
-            for column, (label, key) in zip(columns, metrics[start : start + 4]):
+            for column, (label, key) in zip(columns, metrics[start : start + 4], strict=False):
                 column.metric(label, _discovery_count(stats, key))
         detail_items = (
             ("Irrelevant/excluded not saved", "filtered_irrelevant"),
@@ -181,7 +182,7 @@ def render_settings(
             st.success("Combined search started in the background.")
             st.rerun(scope="fragment")
         if running:
-            elapsed = format_elapsed(status.get("started_at"), datetime.now(timezone.utc).isoformat())
+            elapsed = format_elapsed(status.get("started_at"), datetime.now(UTC).isoformat())
             st.info(f"Search in progress: {status.get('stage', 'starting')} · elapsed {elapsed}…")
             return
         if status and status.get("status") == "completed":

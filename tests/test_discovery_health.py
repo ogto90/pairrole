@@ -1,5 +1,5 @@
-from datetime import datetime
 import subprocess
+from datetime import datetime
 
 from ui.discovery_health import health_warnings, scheduler_state
 

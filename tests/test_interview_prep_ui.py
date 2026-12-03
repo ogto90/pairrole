@@ -1,10 +1,9 @@
-from pathlib import Path
 from datetime import date, time
+from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
 import ui.dashboard as dashboard
-
 
 FIXTURE = Path(__file__).parent / "fixtures" / "interview_prep_app.py"
 APPLICATIONS_FIXTURE = Path(__file__).parent / "fixtures" / "interview_prep_applications.py"

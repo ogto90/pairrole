@@ -4,10 +4,9 @@ import pytest
 from pydantic import ValidationError
 
 from matching.candidate_profile import (
-    Capability,
     CandidateProfile,
+    Capability,
     EvidenceLevel,
-    EvidenceType,
     representative_profile,
 )
 

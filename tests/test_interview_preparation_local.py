@@ -6,10 +6,10 @@ Never point either variable at production.
 
 from __future__ import annotations
 
-from datetime import datetime
 import os
-from pathlib import Path
 import subprocess
+from datetime import datetime
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -26,7 +26,6 @@ from matching.interview_preparation import (
     list_interview_preparations_for_application,
     update_interview_preparation,
 )
-
 
 USER = "11111111-1111-4111-8111-111111111111"
 LOCAL_CONFIGURED = all(os.getenv(name) for name in (

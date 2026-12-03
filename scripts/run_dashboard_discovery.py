@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -21,7 +21,7 @@ from matching.discovery_runtime import bun_command  # noqa: E402
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 SENSITIVE_ENV_NAMES = {
@@ -294,7 +294,7 @@ def main() -> int:
         })
         write_status(args.status_file, status)
         return completed_returncode
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - record any failure in the status file before exiting  # noqa: BLE001 - record any failure in the status file before exiting
         if status is None:
             status = new_status()
         status.update({"status": "failed", "finished_at": now(), "result": None, "error": str(exc)})

@@ -10,26 +10,24 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from threading import Lock
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlencode
 from urllib.request import Request, urlopen
-from contextlib import nullcontext
 
 from .artifact_lifecycle_lock import artifact_lifecycle_lock
-from .postgrest_metrics import record_response
-
-from .candidate_profile import CandidateProfile, CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION
+from .candidate_profile import CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION, CandidateProfile
 from .cv_normalizer import (
     augment_explicit_skill_capabilities,
     load_extracted_candidate_profile,
     normalize_extracted_profile,
 )
 from .domains.cybersecurity import CYBERSECURITY_DOMAIN
-
+from .postgrest_metrics import record_response
 
 PARSER_VERSION = "2.1.0"
 """Version of the extraction contract plus generic and cybersecurity normalization."""

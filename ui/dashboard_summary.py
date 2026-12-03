@@ -7,17 +7,16 @@ returns one page plus bounded stale-summary diagnostics.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import hashlib
 import json
 import logging
 import re
 import time
+from dataclasses import asdict, dataclass
 from typing import Any
 from urllib.parse import urlencode
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
-
 
 # Bump when eligibility/decision logic changes. The database compares stored
 # summaries with the value written by sync_summary_algorithm_version(), so a bump

@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 VERSION = "8.30.1"
 CONFIG = Path(__file__).resolve().parents[2] / ".gitleaks.toml"

@@ -1,13 +1,12 @@
-from pathlib import Path
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.test_interview_preparation_pack import Adapter, PackClient, USER, _profile
 import ui.interview_prep as interview_prep
-
+from tests.test_interview_preparation_pack import USER, Adapter, PackClient, _profile
 
 client = PackClient()
 client.tables["candidate_profiles"][0]["profile_json"] = _profile()

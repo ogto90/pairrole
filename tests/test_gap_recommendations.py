@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from matching.gap_recommendations import (
     GAP_IMPROVEMENT_PROMPT,
     GapImprovementPlanBatch,
-    GapImprovementPlan,
     recommend_gap_improvement_plans,
 )
 

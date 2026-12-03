@@ -1,8 +1,8 @@
 """Fail closed rather than publishing incomplete or misleading dependency data."""
 import importlib.util
+import unittest
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
-import unittest
 
 path = Path(__file__).resolve().parents[2] / 'scripts/security/dependency_snapshot.py'
 spec = importlib.util.spec_from_file_location('dependency_snapshot', path)

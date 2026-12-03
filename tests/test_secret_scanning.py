@@ -9,12 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 SCANNER = Path(__file__).resolve().parents[1] / "scripts/security/scan_secrets.py"
 BINARY = os.environ.get("GITLEAKS_BIN") or shutil.which("gitleaks")

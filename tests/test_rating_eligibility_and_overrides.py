@@ -1,14 +1,12 @@
 from dataclasses import replace
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 import ui.dashboard as dashboard
-from matching.candidate_profile_persistence import PersistenceError
 from tests.test_dashboard_actions import _dashboard_job
-from tests.test_manual_jd import FakeAI, FakeManualClient, VALID_JD
-from ui.manual_jd import ManualJDOperationError, rate_job_with_manual_jd
+from tests.test_manual_jd import VALID_JD, FakeAI, FakeManualClient
+from ui.manual_jd import rate_job_with_manual_jd
 
 
 @pytest.mark.parametrize("work_model", [("remote"), ("onsite"), (None)])

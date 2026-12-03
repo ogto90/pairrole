@@ -17,7 +17,6 @@ from .job_metadata import (
     title_metadata_issues,
 )
 
-
 MetadataField = Literal["company", "title"]
 _FIELD_COLUMNS: dict[MetadataField, str] = {
     "company": "company_override",

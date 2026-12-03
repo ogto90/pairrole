@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .candidate_profile import CandidateProfile
 
-
 HOLISTIC_MATCHER_VERSION = "holistic_fit_v1"
 DEFAULT_MODEL = "gpt-6-luna"
 # Bump when the set/shape of semantic values used to key Fit changes. This is
@@ -33,7 +32,7 @@ class HolisticFitOutput(BaseModel):
     gaps: list[str] = Field(default_factory=list, max_length=4)
 
     @model_validator(mode="after")
-    def require_integer_score(self) -> "HolisticFitOutput":
+    def require_integer_score(self) -> HolisticFitOutput:
         if not isinstance(self.fit_score, int) or isinstance(self.fit_score, bool):
             raise ValueError("fit_score must be an integer")
         return self

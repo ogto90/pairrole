@@ -1,9 +1,9 @@
-from dataclasses import fields, replace
 import json
+from dataclasses import fields, replace
 
 import pytest
-from matching.candidate_profile_persistence import PersistenceError
 
+from matching.candidate_profile_persistence import PersistenceError
 from ui.dashboard_data import (
     DashboardJob,
     filter_dashboard_jobs,
@@ -602,8 +602,9 @@ def test_known_preference_mismatches_are_not_requeued_for_needs_attention():
 
 
 def test_stale_handled_rows_only_block_apply_and_duplicate_decisions(monkeypatch):
-    import ui.dashboard as dashboard
     from types import SimpleNamespace
+
+    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self): return self
@@ -628,8 +629,9 @@ def test_stale_handled_rows_only_block_apply_and_duplicate_decisions(monkeypatch
 
 
 def test_ready_summary_card_shows_rating_action_and_disables_apply(monkeypatch):
-    import ui.dashboard as dashboard
     from types import SimpleNamespace
+
+    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self): return self
@@ -658,8 +660,9 @@ def test_ready_summary_card_shows_rating_action_and_disables_apply(monkeypatch):
 
 
 def test_historical_rating_can_be_replaced_and_apply_is_hidden_until_cv_exists(monkeypatch):
-    import ui.dashboard as dashboard
     from types import SimpleNamespace
+
+    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self): return self

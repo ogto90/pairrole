@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
-
+from datetime import UTC, datetime, timedelta
 
 APPLICATION_STATES = frozenset({"applied", "interview", "offer", "hired", "rejected", "withdrawn", "no_response"})
 REVIEW_STATES = frozenset({"interested", "ignored", "archived"})
@@ -88,7 +87,7 @@ def _parse_timestamp(value: object) -> datetime | None:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def stage_before_rejection(application: Mapping[str, object]) -> str | None:

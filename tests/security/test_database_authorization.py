@@ -7,10 +7,10 @@ hosted Auth, Storage API, JWT, or PostgREST integration test.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 

@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from local_supabase_storage import LOCAL_URL, ROOT, STATE, read_env
 
@@ -44,7 +44,7 @@ def revalidate_stale_listings(env: dict[str, str]) -> bool:
         try:
             completed = subprocess.run(
                 [bun, "run", "tools/revalidate_stale_listings.ts", "--user-id", env["PAIRROLE_USER_ID"]],
-                cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=1800,
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             log.write(f"Stale-listing revalidation failed: {exc}\n")

@@ -1,5 +1,5 @@
-from types import SimpleNamespace
 from concurrent.futures import Future
+from types import SimpleNamespace
 
 import pytest
 

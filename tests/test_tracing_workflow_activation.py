@@ -2,7 +2,6 @@ import re
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/job-discovery.yml"
 ACTIVATION_EXPRESSION = "github.event_name == 'workflow_dispatch' && inputs.enable_candidate_tracing == true"

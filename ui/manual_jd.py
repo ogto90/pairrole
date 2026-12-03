@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
-import hashlib
 from typing import Any
-from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 
 from openai import OpenAI
 from pydantic import ValidationError
-from matching.application_lifecycle import can_rate_state, lifecycle_state
 
+from matching.application_lifecycle import can_rate_state, lifecycle_state
 from matching.candidate_profile import CandidateProfile
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from matching.holistic_match_persistence import FitCacheRecord, get_by_fingerprint, persist_fit
-from matching.job_eligibility import assess_discovered_job, detected_employment_types
-from matching.job_metadata_overrides import get_job_metadata_override, resolve_effective_job_metadata
 from matching.holistic_matcher import (
     DEFAULT_MODEL,
     HOLISTIC_MATCHER_VERSION,
@@ -25,7 +23,8 @@ from matching.holistic_matcher import (
     evaluate_holistic_match,
     evaluation_fingerprint,
 )
-
+from matching.job_eligibility import assess_discovered_job, detected_employment_types
+from matching.job_metadata_overrides import get_job_metadata_override, resolve_effective_job_metadata
 
 MIN_MANUAL_JD_CHARS = 200
 MAX_MANUAL_JD_CHARS = 30_000

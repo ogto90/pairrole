@@ -8,7 +8,6 @@ from matching.job_eligibility import (
     assess_discovered_job,
     classify_role,
 )
-from matching.job_eligibility import assess_discovered_job
 
 
 def profile(**definition):
