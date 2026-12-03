@@ -6,14 +6,14 @@ from matching.candidate_profile import representative_profile
 from matching.candidate_profile_persistence import (
     PARSER_VERSION,
     PersistenceError,
+    SupabaseRestClient,
     canonical_profile_json,
     invalidate_supabase_read_cache,
     persist_profile,
     replay_saved_extraction,
     sha256_bytes,
-    supabase_data_revision,
     supabase_card_revision,
-    SupabaseRestClient,
+    supabase_data_revision,
 )
 from matching.cv_normalizer import extracted_from_profile
 

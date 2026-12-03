@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime, time
-from uuid import uuid4
 from urllib.parse import urlencode
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -26,7 +26,6 @@ from matching.interview_preparation_pack import (
     resolve_exact_fit_assessment,
     source_fingerprint,
 )
-
 
 VIENNA = ZoneInfo("Europe/Vienna")
 

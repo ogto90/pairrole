@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 MIGRATION = Path(__file__).parents[1] / "supabase/migrations/20261019141642_discovery_candidate_traces.sql"
 
 

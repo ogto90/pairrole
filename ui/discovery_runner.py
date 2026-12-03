@@ -6,12 +6,12 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
-from matching.discovery_runtime import bun_command as _bun_command
 
+from matching.discovery_runtime import bun_command as _bun_command
 
 ROOT = Path(__file__).resolve().parents[1]
 STATUS_FILE = ROOT / ".diagnostics" / "dashboard-discovery.json"
@@ -19,7 +19,7 @@ LOG_FILE = ROOT / ".diagnostics" / "dashboard-discovery.log"
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def format_elapsed(started_at: str | None, finished_at: str | None) -> str:
@@ -32,9 +32,9 @@ def format_elapsed(started_at: str | None, finished_at: str | None) -> str:
     except (TypeError, ValueError):
         return "duration unavailable"
     if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
+        started = started.replace(tzinfo=UTC)
     if finished.tzinfo is None:
-        finished = finished.replace(tzinfo=timezone.utc)
+        finished = finished.replace(tzinfo=UTC)
     seconds = max(0, int((finished - started).total_seconds()))
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
@@ -101,8 +101,8 @@ def _run_age_seconds(status: dict[str, Any]) -> float | None:
     except (TypeError, ValueError):
         return None
     if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - started).total_seconds()
+        started = started.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - started).total_seconds()
 
 
 def _is_abandoned(status: dict[str, Any]) -> bool:

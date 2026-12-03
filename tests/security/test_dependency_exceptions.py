@@ -1,7 +1,9 @@
 """An exception must not hide another dependency, version, advisory or future risk."""
 from copy import deepcopy
 from datetime import date
+
 import pytest
+
 from scripts.security.check_code_dependencies import exception_matches
 
 BASE = dict(manifest='cli/package.json', package='example', advisory='GHSA-example',

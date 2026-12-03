@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import ui.profile as profile_ui
 from matching.candidate_profile import representative_profile
 from matching.candidate_profile_persistence import PersistenceError
 from ui.profile_data import (
@@ -10,8 +11,6 @@ from ui.profile_data import (
     save_job_preferences,
     validate_latex_upload,
 )
-import ui.profile as profile_ui
-
 
 VALID_TEX = b"""\\documentclass{article}
 \\begin{document}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -16,7 +16,6 @@ from matching.interview_preparation import (
     resolve_submitted_cv,
     update_interview_preparation,
 )
-
 
 USER = str(uuid4())
 OTHER = str(uuid4())
@@ -92,7 +91,7 @@ class FakeClient:
                 raise PersistenceError("database unavailable")
             if any(row["idempotency_key"] == payload["idempotency_key"] for row in self.tables[table]):
                 raise PersistenceError("duplicate key")
-            row = {"id": str(uuid4()), **deepcopy(payload), "created_at": datetime.now(timezone.utc).isoformat()}
+            row = {"id": str(uuid4()), **deepcopy(payload), "created_at": datetime.now(UTC).isoformat()}
             self.tables[table].append(row)
             return [deepcopy(row)]
         if table == "interview_preparations" and method == "PATCH":
@@ -142,7 +141,7 @@ def test_create_reopen_update_and_second_round_preserve_sources():
     assert len(client.tables["interview_preparations"]) == 1
     updated = update_interview_preparation(
         client, user_id=USER, preparation_id=first["id"], interview_type="technical",
-        interview_datetime=datetime(2026, 11, 1, 10, tzinfo=timezone.utc), interview_notes="Discuss architecture",
+        interview_datetime=datetime(2026, 11, 1, 10, tzinfo=UTC), interview_notes="Discuss architecture",
     )
     assert updated["interview_notes"] == "Discuss architecture"
     assert get_interview_preparation(client, user_id=USER, preparation_id=first["id"])["interview_datetime"]

@@ -63,6 +63,7 @@ def test_attention_items_are_empty_when_nothing_needs_action():
 
 def test_dashboard_context_snapshot_is_per_user_and_refresh_clears_it(monkeypatch):
     import streamlit as st
+
     from ui.dashboard import (
         get_dashboard_context_snapshot,
         get_dashboard_jobs_snapshot,
@@ -88,7 +89,12 @@ def test_dashboard_context_snapshot_is_per_user_and_refresh_clears_it(monkeypatc
 
 def test_lifecycle_card_update_updates_applications_snapshot(monkeypatch):
     import streamlit as st
-    from ui.dashboard import get_dashboard_context_snapshot, _record_dashboard_lifecycle_override, save_dashboard_context_snapshot
+
+    from ui.dashboard import (
+        _record_dashboard_lifecycle_override,
+        get_dashboard_context_snapshot,
+        save_dashboard_context_snapshot,
+    )
 
     monkeypatch.setattr(st, "session_state", {})
     save_dashboard_context_snapshot("user-a", ([_job(1)], 7, "user-a", 3, "cv-artifacts"))
@@ -101,6 +107,7 @@ def test_lifecycle_card_update_updates_applications_snapshot(monkeypatch):
 
 def test_settings_attention_summary_distinguishes_unloaded_from_empty(monkeypatch):
     import streamlit as st
+
     from ui.settings import _render_attention_summary
 
     captions = []

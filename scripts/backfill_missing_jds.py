@@ -87,7 +87,7 @@ def main() -> int:
         label = f"batch {start // BATCH_SIZE + 1} ({len(batch)} jobs)"
         try:
             result = run_pending_evidence_retry([job.id for job in batch], user_id=user_id)
-        except Exception as exc:  # keep going; one bad batch should not stop the rest
+        except Exception as exc:  # noqa: BLE001 - one bad batch should not stop the rest
             totals["failed_batches"] += 1
             print(f"{label}: failed: {exc}", file=sys.stderr)
             continue

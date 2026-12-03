@@ -1,6 +1,6 @@
 """Applications left at "applied" are rejected after 40 days, and a rejection can be undone."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -14,7 +14,7 @@ from matching.application_lifecycle import (
 )
 from matching.candidate_profile_persistence import PersistenceError
 
-NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 
 
 def _days_ago(days: float) -> str:

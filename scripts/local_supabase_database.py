@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import re
-from pathlib import Path
-import subprocess
 import shutil
+import subprocess
+from pathlib import Path
 
 from local_supabase_storage import STATE, read_env
 

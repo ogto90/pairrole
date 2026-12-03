@@ -2,7 +2,6 @@ import re
 import unittest
 from pathlib import Path
 
-
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/job-discovery.yml"
 PILOT_EXPRESSION = "github.event_name == 'workflow_dispatch' && inputs.enable_jd_enrichment_60_pilot == true && '60' || '30'"
 TRACING_EXPRESSION = "github.event_name == 'workflow_dispatch' && inputs.enable_candidate_tracing == true"

@@ -3,32 +3,37 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import time
+from pathlib import Path
 
 import streamlit as st
 
-from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient, load_env_file, supabase_data_revision, supabase_card_revision
-from ui.dashboard import (
-    get_dashboard_jobs_snapshot,
-    get_dashboard_context_snapshot,
-    render_applications,
-    render_dashboard,
-    run_auto_rejection_check,
-    render_gap_analytics_page,
-    save_dashboard_context_snapshot,
-    _load_gap_analytics_data_cached,
-    _reconcile_dashboard_overrides,
+from matching.candidate_profile_persistence import (
+    PersistenceError,
+    SupabaseRestClient,
+    load_env_file,
+    supabase_card_revision,
+    supabase_data_revision,
 )
 from ui.cv_diff import render_cv_diff
-from ui.settings import render_settings
-from ui.manual_job import create_and_rate_manual_job
-from ui.manual_jd import load_manual_job_context
-from ui.profile import render_profile
-from ui.profile_data import resolve_application_user_id, load_profile_context
-from ui.page_loading import page_data, loading_notice, load_positions, PENDING
+from ui.dashboard import (
+    _load_gap_analytics_data_cached,
+    _reconcile_dashboard_overrides,
+    get_dashboard_context_snapshot,
+    get_dashboard_jobs_snapshot,
+    render_applications,
+    render_dashboard,
+    render_gap_analytics_page,
+    run_auto_rejection_check,
+    save_dashboard_context_snapshot,
+)
 from ui.dashboard_summary import bounded_dashboard_enabled, fetch_dashboard_page, server_view_for_dashboard_status
-
+from ui.manual_jd import load_manual_job_context
+from ui.manual_job import create_and_rate_manual_job
+from ui.page_loading import PENDING, load_positions, loading_notice, page_data
+from ui.profile import render_profile
+from ui.profile_data import load_profile_context, resolve_application_user_id
+from ui.settings import render_settings
 
 ROOT = Path(__file__).resolve().parent
 
@@ -39,7 +44,7 @@ def _dashboard_summary_activation_setting() -> str:
         return value
     try:
         return str(st.secrets.get("PAIRROLE_BOUNDED_DASHBOARD_ENABLED", "true"))
-    except Exception:
+    except Exception:  # noqa: BLE001 - a missing or unreadable secrets file means the default  # noqa: BLE001 - a missing or unreadable secrets file means the default
         return "true"
 
 
@@ -341,7 +346,7 @@ def render_add_job(client: SupabaseRestClient, *, user_id: str, cv_version_id: i
     except (ManualJDValidationError, ValueError) as exc:
         st.error(str(exc))
         return
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - UI boundary: show any failure instead of a stack trace
         from ui.errors import user_facing_error
 
         st.error(user_facing_error(exc))

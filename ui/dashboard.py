@@ -2,96 +2,45 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, is_dataclass, replace
-from html import escape
-from functools import partial
 import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import subprocess
 import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import asdict, is_dataclass, replace
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from html import escape
+from pathlib import Path
 from threading import Lock
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlencode, urlparse
 
 import streamlit as st
 
-from matching.discovery_runtime import bun_command
-from matching.candidate_profile_persistence import (
-    PersistenceError,
-    SupabaseRestClient,
-    invalidate_supabase_read_cache,
-    supabase_data_revision,
-    supabase_card_revision,
-)
-from matching.candidate_profile import CandidateProfile
 from matching.application_lifecycle import (
     ALLOWED_TRANSITIONS,
     AUTO_REJECT_AFTER_DAYS,
-    can_archive_state,
     can_apply_state,
+    can_archive_state,
     due_for_auto_rejection,
     lifecycle_state,
     stage_before_rejection,
     workflow_timestamp_column,
 )
-from matching.holistic_matcher import (
-    DEFAULT_MODEL, VerifiedJob, candidate_projection_sha256, evaluation_fingerprint,
+from matching.candidate_profile import CandidateProfile
+from matching.candidate_profile_persistence import (
+    PersistenceError,
+    SupabaseRestClient,
+    invalidate_supabase_read_cache,
+    supabase_card_revision,
+    supabase_data_revision,
 )
-from matching.job_metadata_overrides import (
-    MetadataField,
-    load_job_metadata_overrides,
-    reset_job_metadata_override,
-    resolve_effective_job_metadata,
-    save_job_metadata_override,
-)
-from matching.job_description import classify_job_description
-from matching.job_eligibility import assess_discovered_job
-from .manual_jd import (
-    ManualEmploymentTypeDecisionRequired,
-    ManualJDReviewRequired,
-    ManualJDOperationError,
-    ManualJDValidationError,
-    manual_jd_sha256,
-    normalize_manual_jd,
-    rate_job_with_manual_jd,
-)
-from .preference_override import load_preference_overrides, remove_preference_override, save_preference_override
-from .discovery_history import render_latest_discovery
-from .isolated_fragment import run_isolated
-from .dashboard_data import (
-    DashboardJob,
-    application_view_jobs,
-    can_rate_job,
-    can_select_job,
-    can_archive_job,
-    can_apply_job,
-    can_retry_pending_evidence,
-    can_generate_cv,
-    can_rerate_job,
-    filter_dashboard_jobs,
-    group_application_jobs,
-    group_archive_jobs,
-    group_dashboard_jobs,
-    group_needs_attention_jobs,
-    job_pdf_filename,
-    merge_dashboard_rows,
-    paginate_job_groups,
-    pending_category,
-    pending_reason,
-    sort_dashboard_jobs,
-)
-from .interview_prep import render_interview_prep
-from matching.tailored_cv import TailoredCVError, generate_or_reuse_tailored_cv
-from matching.tailored_cv_expiration import (
-    clear_tailored_expiration_for_job,
-    run_archived_cv_cleanup_for_job,
-)
+from matching.discovery_runtime import bun_command
 from matching.gap_generalization import (
     CandidateProfileOption,
     GapAssessment,
@@ -99,6 +48,8 @@ from matching.gap_generalization import (
     calculate_gap_analytics,
     load_candidate_profile_options,
     load_gap_assessments,
+)
+from matching.gap_generalization import (
     load_mappings as load_gap_mappings,
 )
 from matching.gap_recommendations import (
@@ -106,7 +57,60 @@ from matching.gap_recommendations import (
     candidate_improvement_evidence,
     recommend_gap_improvement_plans,
 )
+from matching.holistic_matcher import (
+    DEFAULT_MODEL,
+    VerifiedJob,
+    candidate_projection_sha256,
+    evaluation_fingerprint,
+)
+from matching.job_description import classify_job_description
+from matching.job_eligibility import assess_discovered_job
+from matching.job_metadata_overrides import (
+    MetadataField,
+    load_job_metadata_overrides,
+    reset_job_metadata_override,
+    resolve_effective_job_metadata,
+    save_job_metadata_override,
+)
+from matching.tailored_cv import TailoredCVError, generate_or_reuse_tailored_cv
+from matching.tailored_cv_expiration import (
+    clear_tailored_expiration_for_job,
+    run_archived_cv_cleanup_for_job,
+)
 
+from .dashboard_data import (
+    DashboardJob,
+    application_view_jobs,
+    can_apply_job,
+    can_archive_job,
+    can_generate_cv,
+    can_rate_job,
+    can_rerate_job,
+    can_retry_pending_evidence,
+    can_select_job,
+    filter_dashboard_jobs,
+    group_application_jobs,
+    group_archive_jobs,
+    group_needs_attention_jobs,
+    job_pdf_filename,
+    merge_dashboard_rows,
+    paginate_job_groups,
+    pending_reason,
+    sort_dashboard_jobs,
+)
+from .discovery_history import render_latest_discovery
+from .interview_prep import render_interview_prep
+from .isolated_fragment import run_isolated
+from .manual_jd import (
+    ManualEmploymentTypeDecisionRequired,
+    ManualJDOperationError,
+    ManualJDReviewRequired,
+    ManualJDValidationError,
+    manual_jd_sha256,
+    normalize_manual_jd,
+    rate_job_with_manual_jd,
+)
+from .preference_override import load_preference_overrides, remove_preference_override, save_preference_override
 
 MATCHER_VERSION = "holistic_fit_v1"
 MAX_PENDING_RETRY_BATCH = 25
@@ -732,7 +736,7 @@ def save_dashboard_context_snapshot(
     st.session_state.setdefault("dashboard_jobs_snapshot_by_user", {})[user_id] = context[0]
     st.session_state.setdefault("dashboard_context_revision_by_user", {})[user_id] = supabase_data_revision()
     st.session_state.setdefault("dashboard_change_cursor_by_user", {})[user_id] = (
-        change_cursor or (datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat()
+        change_cursor or (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
     )
 
 
@@ -782,7 +786,7 @@ def _record_dashboard_lifecycle_override(user_id: str, job_id: int, **fields: An
             context = contexts.get(user_id)
             if context is not None:
                 contexts[user_id] = (updated_jobs, *context[1:])
-    except Exception:
+    except Exception:  # noqa: BLE001 - no UI session; persistence stays authoritative
         # Lifecycle persistence remains authoritative outside an active UI session.
         return
 
@@ -813,7 +817,7 @@ def refresh_dashboard_data(user_id: str) -> None:
         st.session_state.get("dashboard_lifecycle_overrides", {}).pop(user_id, None)
         st.session_state.get("dashboard_jobs_snapshot_by_user", {}).pop(user_id, None)
         st.session_state.get("dashboard_context_snapshot_by_user", {}).pop(user_id, None)
-    except Exception:
+    except Exception:  # noqa: BLE001 - no UI session to clear
         return
 
 
@@ -884,7 +888,7 @@ def sync_dashboard_context(client: SupabaseRestClient, user_id: str) -> int:
     if not cursor:
         save_dashboard_context_snapshot(user_id, context)
         return 0
-    next_cursor = (datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat()
+    next_cursor = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
     try:
         changed_ids, global_change = _changed_job_ids_since(client, user_id, cursor)
     except PersistenceError as exc:
@@ -942,7 +946,7 @@ def save_work_model_and_update_card(
         fields[f"{name}_eligibility"] = getattr(eligibility, name)
         fields[f"{name}_reason"] = getattr(eligibility, f"{name}_reason")
     save_manual_work_model(client, user_id=user_id, job_id=job.id, work_model=work_model)
-    updated = replace(job, **fields, work_model_checked_at=datetime.now(timezone.utc).isoformat())
+    updated = replace(job, **fields, work_model_checked_at=datetime.now(UTC).isoformat())
     jobs = get_dashboard_jobs_snapshot(user_id)
     if jobs is not None:
         rows = [updated if row.id == job.id else row for row in jobs]
@@ -1215,7 +1219,7 @@ def transition_job_lifecycle(
         previous = stage_before_rejection(app)
         if previous is None:
             raise PersistenceError("This application has no earlier stage to return to. Use Reopen instead.")
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         # The earlier stage dates stay; status_changed_at restarts the 40-day wait.
         client.json_request(
             "PATCH", f"/rest/v1/applications?id=eq.{app['id']}&user_id=eq.{user_id}&job_id=eq.{job_id}&status=eq.rejected",
@@ -1230,7 +1234,7 @@ def transition_job_lifecycle(
     if target == "reopen":
         if target not in ALLOWED_TRANSITIONS.get(state, frozenset()):
             raise PersistenceError(f"Cannot reopen a listing in state {state}.")
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         if app and app.get("status") in {"hired", "rejected", "withdrawn", "no_response"}:
             client.json_request(
                 "PATCH", f"/rest/v1/applications?id=eq.{app['id']}&user_id=eq.{user_id}&job_id=eq.{job_id}",
@@ -1253,7 +1257,7 @@ def transition_job_lifecycle(
         raise ValueError("Choose a supported lifecycle action.")
     if target not in ALLOWED_TRANSITIONS.get(state, frozenset()):
         raise PersistenceError(f"Cannot move a listing from {state} to {target}.")
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     if target == "archived":
         if review:
             client.json_request(
@@ -1309,7 +1313,7 @@ def auto_reject_stale_applications(
     Returns the job ids that changed. Each update is conditional on the row
     still being "applied", so a status set meanwhile is never overwritten.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cutoff = (now - timedelta(days=AUTO_REJECT_AFTER_DAYS)).isoformat()
     rows = _get_rows(client, "applications", {
         "select": "id,job_id,status,applied_at,status_changed_at",
@@ -1500,7 +1504,7 @@ def start_bulk_archive(client: SupabaseRestClient, *, user_id: str, jobs: list[D
 def _collect_bulk_archive_result(user_id: str, task: dict[str, Any]) -> dict[str, Any]:
     try:
         archived, failed = task["future"].result()
-    except Exception:
+    except Exception:  # noqa: BLE001 - background task: report every listing as failed
         archived, failed = [], [(int(job_id), "Archive operation failed unexpectedly.") for job_id in task["job_ids"]]
     for job_id, _reason in failed:
         _record_dashboard_lifecycle_override(
@@ -1682,7 +1686,7 @@ def _poll_bulk_rating_task(user_id: str) -> None:
 def _collect_bulk_rating_result(task: dict[str, Any]) -> dict[str, Any]:
     try:
         return task["future"].result()
-    except Exception:
+    except Exception:  # noqa: BLE001 - background task: report every listing as failed
         return {
             "completed_ids": [],
             "fit_results": {},
@@ -1722,7 +1726,6 @@ def _apply_bulk_rating_result(user_id: str) -> bool:
     if result is None:
         return False
     completed_count = len(result["completed_ids"])
-    failed_count = len(result["failed"])
     failed_fingerprints = {
         str(key): value
         for key, value in st.session_state.get("fit_failed_fingerprints", {}).items()
@@ -1777,7 +1780,7 @@ def save_manual_verification(
                 "job_id": job_id,
                 "verification_status": verification_status,
                 "verification_reason": normalized_reason,
-                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "checked_at": datetime.now(UTC).isoformat(),
             },
             prefer="resolution=merge-duplicates,return=minimal",
         )
@@ -1807,7 +1810,7 @@ def save_manual_work_model(
                 "user_id": user_id,
                 "job_id": job_id,
                 "work_model": work_model,
-                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "verified_at": datetime.now(UTC).isoformat(),
             },
             prefer="resolution=merge-duplicates,return=minimal",
         )
@@ -1835,7 +1838,7 @@ def save_manual_language_status(
                 "user_id": user_id,
                 "job_id": job_id,
                 "language_status": language_status,
-                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "verified_at": datetime.now(UTC).isoformat(),
             },
             prefer="resolution=merge-duplicates,return=minimal",
         )
@@ -1864,7 +1867,7 @@ def save_manual_location_status(
                 "user_id": user_id,
                 "job_id": job_id,
                 "location_status": location_status,
-                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "verified_at": datetime.now(UTC).isoformat(),
             },
             prefer="resolution=merge-duplicates,return=minimal",
         )
@@ -1899,7 +1902,7 @@ def save_location_and_update_card(
         fields[f"{name}_eligibility"] = getattr(eligibility, name)
         fields[f"{name}_reason"] = getattr(eligibility, f"{name}_reason")
     save_manual_location_status(client, user_id=user_id, job_id=job.id, location_status=location_status)
-    fields["location_checked_at"] = datetime.now(timezone.utc).isoformat()
+    fields["location_checked_at"] = datetime.now(UTC).isoformat()
     _record_dashboard_lifecycle_override(user_id, job.id, **fields)
     return replace(job, **fields)
 
@@ -2288,7 +2291,7 @@ def _poll_preference_override_tasks(user_id: str) -> bool:
         tasks.pop(key, None)
         try:
             future.result()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - background task: surface the error on the card
             st.session_state.setdefault("preference_override_errors", {})[key] = str(exc)
             st.toast("The preference save needs attention; the listing remains queued for refresh.")
         else:
@@ -2442,7 +2445,7 @@ def _render_job(
                                 "POST", "/rest/v1/user_job_duplicate_reviews?on_conflict=user_id,job_id",
                                 {"user_id": user_id, "job_id": job.id,
                                  "matched_job_id": job.duplicate_match_job_id,
-                                 "decision": decision, "updated_at": datetime.now(timezone.utc).isoformat()},
+                                 "decision": decision, "updated_at": datetime.now(UTC).isoformat()},
                                 prefer="resolution=merge-duplicates,return=minimal",
                             )
                         except PersistenceError as exc:
@@ -3421,7 +3424,7 @@ def _collect_cv_task(user_id: str, job_id: int, storage_bucket: str) -> bool:
         return False
     try:
         result = task["future"].result()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - background task: unknown errors get a generic retry message
         message = str(exc) if isinstance(exc, (TailoredCVError, PersistenceError)) else "Generation could not complete. Please retry."
         st.session_state.setdefault("tailored_cv_errors", {})[key] = message
         return False
@@ -3673,7 +3676,7 @@ def _render_gap_analytics(
                             category=category,
                         )] = plans_by_category[category.normalized_key].model_dump(mode="json")
                     result["plans"] = len(plans_by_category)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - UI boundary: show any failure to the user
                 st.error(f"Gap analysis failed: {_gap_analysis_error_message(exc)}")
             else:
                 st.session_state["gap_analysis_flash"] = result
@@ -3772,7 +3775,7 @@ def _render_dashboard_change_notice(client: SupabaseRestClient, *, user_id: str)
             if changed_count:
                 st.session_state["dashboard_pending_refresh_count"] = changed_count
             entry.pop("error", None)
-        except Exception:
+        except Exception:  # noqa: BLE001 - background refresh check: retried on the next poll
             entry["error"] = True
         entry["future"] = None
     if entry["future"] is None and time.monotonic() >= entry["next_check"]:

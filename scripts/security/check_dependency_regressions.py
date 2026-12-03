@@ -9,7 +9,6 @@ import sys
 from types import SimpleNamespace
 
 import httpx
-from pydantic import AnyHttpUrl
 from mcp import ClientSession, types
 from mcp.client.auth.exceptions import OAuthFlowError
 from mcp.client.auth.utils import credentials_match_issuer, validate_metadata_issuer
@@ -17,6 +16,7 @@ from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared._httpx_utils import request_within_origin
+from pydantic import AnyHttpUrl
 
 
 async def check_mcp():
@@ -48,7 +48,7 @@ async def check_mcp():
     # #4: even an explicitly redirect-following client must not leak a POST.
     for target, expected in [('https://other.invalid/', 1), ('/safe', 2)]:
         seen = []
-        def handler(request):
+        def handler(request, seen=seen, target=target):
             seen.append(request)
             return httpx.Response(307, headers={'location': target}) if len(seen) == 1 else httpx.Response(200)
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as client:

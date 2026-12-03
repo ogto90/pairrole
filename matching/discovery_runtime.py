@@ -1,7 +1,7 @@
 """Resolve the installed Bun runtime for shell and desktop-launched discovery."""
 import os
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 
 def bun_command() -> str:

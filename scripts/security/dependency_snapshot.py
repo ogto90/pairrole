@@ -1,10 +1,10 @@
 """Describe every locked security-tool package, verifying installed versions."""
-from datetime import datetime, timezone
-from importlib.metadata import version
 import argparse
 import json
-from pathlib import Path
 import re
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
 from urllib.parse import quote
 
 from packaging.utils import canonicalize_name
@@ -48,7 +48,7 @@ def snapshot(root, sha, run_id, repository):
         'job': {'id': run_id, 'correlator': CORRELATOR},
         'detector': {'name': CORRELATOR, 'version': '1.0.0',
                      'url': f'https://github.com/{repository}'},
-        'scanned': datetime.now(timezone.utc).isoformat(),
+        'scanned': datetime.now(UTC).isoformat(),
         'manifests': {MANIFEST: {
             'name': MANIFEST, 'file': {'source_location': MANIFEST},
             'resolved': resolved_packages((root / MANIFEST).read_text()),

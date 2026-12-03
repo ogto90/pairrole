@@ -1,6 +1,6 @@
+import sys
 from dataclasses import replace
 from pathlib import Path
-import sys
 from unittest.mock import patch
 
 import streamlit as st
@@ -8,8 +8,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ui.dashboard as dashboard
 from tests.test_dashboard_actions import _dashboard_job
-from tests.test_interview_preparation import FakeClient, USER
-
+from tests.test_interview_preparation import USER, FakeClient
 
 st.session_state.setdefault("client", FakeClient())
 job = replace(_dashboard_job(20, "Security Solutions Engineer"),

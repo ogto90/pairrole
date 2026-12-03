@@ -7,21 +7,21 @@ Supabase connection.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from datetime import datetime
 import hashlib
 import re
-from typing import Any, Iterable
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any
 
-from matching.job_eligibility import assess_discovered_job, detected_employment_types
+from matching.application_lifecycle import CLOSED_STATES, lifecycle_state
 from matching.job_description import classify_job_description
+from matching.job_eligibility import assess_discovered_job, detected_employment_types
 from matching.job_metadata_overrides import (
     effective_metadata_issues,
     resolve_effective_job_metadata,
 )
 from matching.tailored_cv_expiration import artifacts_available
-from matching.application_lifecycle import CLOSED_STATES, lifecycle_state
-
 
 ACTIVE_MATCHER_VERSION = "holistic_fit_v1"
 
@@ -185,7 +185,7 @@ class DashboardJob:
         return pending_category(self)
 
     @property
-    def decision(self) -> "DashboardDecision":
+    def decision(self) -> DashboardDecision:
         return dashboard_decision(self)
 
     @property

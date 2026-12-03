@@ -6,11 +6,12 @@ participates in discovery, Fit requests, or application startup.
 
 from __future__ import annotations
 
-import os
 import json
+import os
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any
 from urllib.parse import urlencode
 
 from openai import OpenAI
@@ -18,7 +19,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from .holistic_matcher import DEFAULT_MODEL
-
 
 GAP_GENERALIZATION_VERSION = "gap_generalization_v1"
 GAP_BATCH_SIZE = 40
@@ -498,7 +498,6 @@ def calculate_gap_analytics(
         int(job.fit_assessment_id) for job in rows
         if not [text for text in job.fit_gaps if isinstance(text, str) and text.strip()]
     )
-    rated_assessments = {int(job.fit_assessment_id) for job in rows}
     first_job_by_assessment: dict[int, Any] = {}
     for job in rows:
         first_job_by_assessment.setdefault(int(job.fit_assessment_id), job)

@@ -1,12 +1,36 @@
-import pytest
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 
+import pytest
+
 import ui.dashboard as dashboard
-from ui.dashboard import _dashboard_job_overrides, _get_all_job_rows, _initialize_dashboard_status, _mark_applied_and_notify, _open_active_applications, _poll_bulk_archive_task, _render_bulk_rating_status, _retry_rating, archive_job, archive_jobs, mark_applied, pending_retry_cohorts, rate_jobs, run_pending_evidence_retry, save_listing_url, save_manual_language_status, save_manual_location_status, save_manual_verification, save_manual_work_model, start_bulk_archive, start_bulk_rating, sync_dashboard_context, validate_listing_url
-from ui.dashboard_data import DashboardJob, can_retry_pending_evidence
 from matching.candidate_profile_persistence import PersistenceError
+from ui.dashboard import (
+    _dashboard_job_overrides,
+    _get_all_job_rows,
+    _initialize_dashboard_status,
+    _mark_applied_and_notify,
+    _open_active_applications,
+    _poll_bulk_archive_task,
+    _retry_rating,
+    archive_job,
+    archive_jobs,
+    mark_applied,
+    pending_retry_cohorts,
+    rate_jobs,
+    run_pending_evidence_retry,
+    save_listing_url,
+    save_manual_language_status,
+    save_manual_location_status,
+    save_manual_verification,
+    save_manual_work_model,
+    start_bulk_archive,
+    start_bulk_rating,
+    sync_dashboard_context,
+    validate_listing_url,
+)
+from ui.dashboard_data import DashboardJob, can_retry_pending_evidence
 
 
 class FakeClient:
@@ -434,6 +458,7 @@ def test_bulk_rating_result_is_applied_by_the_shared_update_action(monkeypatch):
 
 def test_bulk_rating_poller_applies_completed_result_and_reloads_the_app(monkeypatch):
     from concurrent.futures import Future
+
     from ui.dashboard import _poll_bulk_rating_task
 
     result = {
@@ -594,8 +619,8 @@ def test_manual_location_decision_rejects_invalid_status_without_writing():
 
 @pytest.mark.parametrize(("status", "expected"), [("accepted", "eligible"), ("rejected", "ineligible")])
 def test_manual_location_save_updates_the_card_overlay_immediately(monkeypatch, status, expected):
-    from types import SimpleNamespace
     from dataclasses import replace
+    from types import SimpleNamespace
 
     from ui.dashboard import save_location_and_update_card
 
@@ -825,6 +850,7 @@ def test_pending_retry_runner_reports_missing_ids_without_exposing_stderr(monkey
 
 def test_pending_retry_runs_in_background_and_reports_when_done(monkeypatch):
     from concurrent.futures import Future
+
     import ui.dashboard as dashboard
 
     class Rerun(Exception):
@@ -861,6 +887,7 @@ def test_pending_retry_runs_in_background_and_reports_when_done(monkeypatch):
 
 def test_failed_bulk_retry_does_not_mark_jobs_attempted(monkeypatch):
     from concurrent.futures import Future
+
     import ui.dashboard as dashboard
 
     state = {}
@@ -1027,6 +1054,7 @@ def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypa
         "review_status": "rated",
     }
     from dataclasses import replace
+
     from ui.dashboard_data import group_dashboard_jobs
 
     refreshed_job = replace(row, **_dashboard_job_overrides("user-1", 10))

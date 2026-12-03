@@ -1,7 +1,13 @@
-from matching.job_metadata import manual_metadata_issues, metadata_issues, metadata_is_sane
-from matching.holistic_matcher import VerifiedJob, evaluation_fingerprint
 from matching.candidate_profile import representative_profile
-from ui.dashboard_data import DashboardJob, dashboard_decision, filter_dashboard_jobs, group_archive_jobs, merge_dashboard_rows
+from matching.holistic_matcher import VerifiedJob, evaluation_fingerprint
+from matching.job_metadata import manual_metadata_issues, metadata_is_sane, metadata_issues
+from ui.dashboard_data import (
+    DashboardJob,
+    dashboard_decision,
+    filter_dashboard_jobs,
+    group_archive_jobs,
+    merge_dashboard_rows,
+)
 from ui.manual_job import manual_metadata
 
 

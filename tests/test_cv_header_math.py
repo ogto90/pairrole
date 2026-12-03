@@ -5,7 +5,6 @@ import pytest
 import matching.tailored_cv as tailoring
 from tests.latex_sandbox_support import bubblewrap_namespace_unavailable_reason
 
-
 _BWRAP_NAMESPACE_REASON = bubblewrap_namespace_unavailable_reason()
 requires_bubblewrap_namespaces = pytest.mark.skipif(
     _BWRAP_NAMESPACE_REASON is not None,

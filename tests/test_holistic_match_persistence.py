@@ -3,7 +3,6 @@ from pydantic import ValidationError
 
 from matching.holistic_match_persistence import FitCacheRecord, persist_fit
 
-
 PAYLOAD = {
     "user_id": "user-1",
     "job_id": 8,

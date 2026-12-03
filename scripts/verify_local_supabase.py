@@ -58,7 +58,7 @@ def main():
     normalized_checks = []
     # PostgreSQL can flatten associative AND expressions when reparsing a dump.
     # Reparse differing CHECKs on an empty temporary clone, rather than ignoring text differences.
-    for src, dst in zip(source["catalog"]["constraints"], target["catalog"]["constraints"]):
+    for src, dst in zip(source["catalog"]["constraints"], target["catalog"]["constraints"], strict=False):
         if src[:2] == dst[:2] and src[2] != dst[2] and src[2].startswith("CHECK ("):
             table = '"' + src[1].removeprefix('public.').replace('"', '""') + '"'
             canonical = sql("BEGIN; CREATE TEMP TABLE migration_check (LIKE public." + table + "); "

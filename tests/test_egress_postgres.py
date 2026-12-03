@@ -5,9 +5,9 @@ The container must have anon/authenticated/service_role cluster roles.
 Only a new random database is populated and removed.
 """
 import os
-from pathlib import Path
 import subprocess
 import uuid
+from pathlib import Path
 
 import pytest
 

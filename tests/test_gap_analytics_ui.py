@@ -1,8 +1,8 @@
-from types import SimpleNamespace
 from contextlib import nullcontext
+from types import SimpleNamespace
 
-from ui import dashboard
 from matching.gap_recommendations import GapImprovementPlan
+from ui import dashboard
 
 
 def test_gap_analytics_shows_only_gap_percentage_and_explanation(monkeypatch):

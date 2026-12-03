@@ -1,14 +1,13 @@
-import importlib.util
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import run_local_backend_job as worker
 from local_supabase_database import selected_toc
 from local_supabase_storage import API
-import run_local_backend_job as worker
 
 
 def test_restore_preserves_managed_auth_migrations():

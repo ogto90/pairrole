@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from matching.job_metadata_overrides import get_job_metadata_override, resolve_effective_job_metadata
-
 
 INTERVIEW_TYPES = {
     "recruiter": "Recruiter screening",
@@ -221,7 +220,7 @@ def create_interview_preparation(
     job, app = context["job"], context["application"]
     snapshot: dict[str, Any] = {
         "schema_version": 1,
-        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "captured_at": datetime.now(UTC).isoformat(),
         "application_id": application_id,
         "application_status": app["status"],
         "job_id": job["id"], "company": job["company"], "title": job["title"],

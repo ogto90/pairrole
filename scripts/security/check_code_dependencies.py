@@ -4,11 +4,10 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORTS = ROOT / '.diagnostics' / 'code-dependencies'
@@ -86,7 +85,7 @@ def exception_matches(exc, manifest, package, advisory, versions, today):
 def dependencies():
     import json5
     exceptions = json.loads((ROOT / 'security/dependency-exceptions.json').read_text())
-    today = dt.datetime.now(dt.timezone.utc).date()
+    today = dt.datetime.now(dt.UTC).date()
     if any(dt.date.fromisoformat(e['expires']) < today for e in exceptions):
         raise RuntimeError('Expired dependency exception; review required')
     findings = []

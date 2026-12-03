@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import difflib
-from html import escape
 import re
+from dataclasses import dataclass
+from html import escape
 from typing import Any
 from urllib.parse import urlencode
 
 import streamlit as st
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
-from matching.tailored_cv import TailoredCVError, compile_latex
-from matching.tailored_cv_diff import CVTextUnit, CVDiff, compare_cv_sources
 from matching.job_metadata_overrides import get_job_metadata_override, resolve_effective_job_metadata
+from matching.tailored_cv import TailoredCVError, compile_latex
+from matching.tailored_cv_diff import CVDiff, CVTextUnit, compare_cv_sources
+
 from .dashboard_data import job_pdf_filename
 
 
@@ -289,7 +290,6 @@ def render_cv_diff(client: SupabaseRestClient, user_id: str | None = None) -> No
         f"Base CV {escape(str(context.base.get('created_at', ''))[:10])}</div>",
         unsafe_allow_html=True,
     )
-    counts = diff.counts
     presented_changes = tuple(
         item
         for change in diff.changes

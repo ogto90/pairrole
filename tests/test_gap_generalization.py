@@ -195,7 +195,7 @@ def test_rated_jobs_remain_in_population_after_application_or_review_outcomes():
 def test_top_five_ordering_and_ties_are_deterministic():
     jobs = [_job(40 + i, 1040 + i, [f"gap{i}" for i in range(5 - min(i, 4))]) for i in range(5)]
     mappings = []
-    for index, job in enumerate(jobs):
+    for job in jobs:
         for gap_index, _text in enumerate(job.fit_gaps):
             key = f"category_{gap_index}"
             mappings.append({
@@ -273,8 +273,8 @@ def test_multi_profile_gap_analysis_persists_each_original_profile_lineage():
 
 
 def test_gap_mapping_rows_outside_selected_user_or_profiles_are_rejected():
-    from matching.gap_generalization import load_mappings
     from matching.candidate_profile_persistence import PersistenceError
+    from matching.gap_generalization import load_mappings
 
     class EscapedScopeClient:
         def get_json(self, path):

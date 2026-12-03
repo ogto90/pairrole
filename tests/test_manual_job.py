@@ -1,10 +1,8 @@
-from types import SimpleNamespace
 
 import pytest
 
 from ui.manual_jd import ManualJDValidationError
 from ui.manual_job import create_or_reuse_manual_job, manual_metadata
-
 
 JD = """Lead Security Engineer
 

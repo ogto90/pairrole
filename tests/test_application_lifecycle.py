@@ -1,24 +1,27 @@
-from datetime import datetime
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
 from matching.application_lifecycle import (
     ALLOWED_TRANSITIONS,
-    can_generate_cv_state,
     can_apply_state,
-    can_transition,
+    can_generate_cv_state,
     can_rate_state,
+    can_transition,
     lifecycle_state,
     workflow_timestamp_column,
 )
+from matching.candidate_profile_persistence import PersistenceError
 from ui.dashboard import transition_job_lifecycle
 from ui.dashboard_data import (
-    DashboardJob, can_apply_job, can_generate_cv, can_archive_job, can_rerate_job,
-    group_application_jobs, group_dashboard_jobs,
+    DashboardJob,
+    can_apply_job,
+    can_archive_job,
+    can_generate_cv,
+    can_rerate_job,
+    group_application_jobs,
+    group_dashboard_jobs,
 )
-from matching.candidate_profile_persistence import PersistenceError
 
 
 def _job(state="rated", *, score=78, description="Full JD"):

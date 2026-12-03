@@ -6,10 +6,11 @@ result, call Supabase, or perform job matching.
 
 from __future__ import annotations
 
-import os
 import json
+import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from pydantic import ValidationError
 

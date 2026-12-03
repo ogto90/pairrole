@@ -1,7 +1,7 @@
 """Offline regressions for compiler isolation and ambiguous Storage/DB saves."""
 
-import subprocess
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,8 +10,8 @@ import pytest
 from matching.candidate_profile_persistence import PersistenceError
 from matching.latex_sandbox import sandbox_command
 from matching.tailored_cv import TailoredCVError, compile_latex, generate_or_reuse_tailored_cv
-from tests.test_tailored_cv import FakeTailoredAI, FakeTailoredClient, JOB
 from tests.latex_sandbox_support import bubblewrap_namespace_unavailable_reason
+from tests.test_tailored_cv import JOB, FakeTailoredAI, FakeTailoredClient
 
 ROOT = Path(__file__).resolve().parents[1]
 DAILY_REPORT_COMPILER = ROOT / "tools" / "compile_latex_sandbox.py"

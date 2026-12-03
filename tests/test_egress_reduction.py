@@ -34,6 +34,7 @@ def test_rebuild_profile_cache_reuses_revision_and_isolates_user_and_project(mon
 
 def test_assessment_lists_exclude_details_and_detail_read_is_scoped():
     from urllib.parse import parse_qs, urlsplit
+
     from ui.dashboard_summary import load_assessment_detail
     calls = []
 

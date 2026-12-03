@@ -1,7 +1,7 @@
 """Check Python inputs against their committed, hash-verified dependency closure."""
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 

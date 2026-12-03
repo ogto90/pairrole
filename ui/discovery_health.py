@@ -1,8 +1,8 @@
 """Read-only monitoring of the local discovery schedule and persisted runs."""
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import json
 import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -60,7 +60,7 @@ def health_warnings(state: dict, latest: dict | None, now: datetime) -> list[str
         try:
             scheduled = datetime.fromisoformat(state['scheduled_started'].replace('Z', '+00:00'))
             if scheduled.tzinfo is None:
-                scheduled = scheduled.replace(tzinfo=timezone.utc)
+                scheduled = scheduled.replace(tzinfo=UTC)
             missed = scheduled < expected
         except (ValueError, TypeError, AttributeError):
             missed = True
@@ -71,7 +71,7 @@ def health_warnings(state: dict, latest: dict | None, now: datetime) -> list[str
     try:
         started = datetime.fromisoformat(latest['started_at'].replace('Z', '+00:00'))
         if started.tzinfo is None:
-            started = started.replace(tzinfo=timezone.utc)
+            started = started.replace(tzinfo=UTC)
     except (TypeError, KeyError, ValueError):
         warnings.append('No recent discovery run could be verified. Search results may be out of date.')
         return warnings
@@ -88,7 +88,7 @@ def render_discovery_health(project_url: str, latest: dict | None) -> None:
     if urlparse(project_url).hostname not in {'localhost', '127.0.0.1'} or not (ROOT / '.local-supabase/active').is_file():
         return
     state = scheduler_state()
-    for warning in health_warnings(state, latest, datetime.now(timezone.utc)):
+    for warning in health_warnings(state, latest, datetime.now(UTC)):
         st.warning(warning)
     if state.get('timer') == 'active':
         st.caption('Automatic discovery: active · daily at 10:07 and 18:07 Vienna time. This computer and the local backend must be running.')

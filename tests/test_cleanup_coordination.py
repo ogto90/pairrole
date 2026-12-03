@@ -8,7 +8,7 @@ import pytest
 from matching.artifact_lifecycle_lock import artifact_lifecycle_lock
 from matching.candidate_profile_persistence import SupabaseRestClient
 from matching.tailored_cv_expiration import run_tailored_cv_cleanup
-from tests.test_tailored_cv_expiration import FakeCleanupClient, NOW
+from tests.test_tailored_cv_expiration import NOW, FakeCleanupClient
 
 
 @pytest.fixture(autouse=True)

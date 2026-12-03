@@ -1,8 +1,8 @@
 """Validate Semgrep dependency overrides and patched trace-header parsing."""
-from importlib.metadata import distributions, version
-from pathlib import Path
 import subprocess
 import sys
+from importlib.metadata import distributions, version
+from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name

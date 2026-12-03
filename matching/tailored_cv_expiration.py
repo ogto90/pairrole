@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
-from .candidate_profile_persistence import PersistenceError, SupabaseRestClient
 from .artifact_lifecycle_lock import artifact_lifecycle_lock
-
+from .candidate_profile_persistence import PersistenceError, SupabaseRestClient
 
 TAILORED_RETENTION = timedelta(days=40)
 ACTIVE_APPLICATION_STATUSES = frozenset({"applied", "interview", "offer", "hired"})
@@ -23,7 +22,7 @@ def _as_datetime(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def calculate_expiration(
@@ -52,7 +51,7 @@ def artifacts_available(row: dict[str, Any], *, now: datetime | None = None) -> 
     if not (row.get("tex_file_path") and (row.get("pdf_file_path") or row.get("file_path"))):
         return False
     deadline = _as_datetime(row.get("expires_at"))
-    return deadline is None or deadline > (now or datetime.now(timezone.utc))
+    return deadline is None or deadline > (now or datetime.now(UTC))
 
 
 @dataclass
@@ -109,14 +108,14 @@ def run_tailored_cv_cleanup(
 ) -> CleanupResult:
     """Expire due tailored artifacts; safe to rerun after partial failures."""
 
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now(UTC)
     result = CleanupResult()
     for candidate in _candidate_rows(client, user_id):
         result.inspected += 1
         try:
             with artifact_lifecycle_lock(client.base_url, cleanup=True):
                 _cleanup_one(client, candidate, current, result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - one failed artifact must not stop the cleanup run
             result.failures.append(f"cv_version {candidate.get('id')}: {exc}")
     return result
 
@@ -130,7 +129,7 @@ def run_archived_cv_cleanup_for_job(
 ) -> CleanupResult:
     """Immediately remove tailored artifacts for an archived, unapplied job."""
 
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now(UTC)
     result = CleanupResult()
     candidates = _rows(client, "cv_versions", {
         "select": "id,user_id", "user_id": f"eq.{user_id}", "job_id": f"eq.{job_id}",
@@ -141,7 +140,7 @@ def run_archived_cv_cleanup_for_job(
         try:
             with artifact_lifecycle_lock(client.base_url, cleanup=True):
                 _cleanup_one(client, candidate, current, result, require_archived=True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - one failed artifact must not stop the cleanup run
             result.failures.append(f"cv_version {candidate.get('id')}: {exc}")
     return result
 
