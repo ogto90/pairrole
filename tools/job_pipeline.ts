@@ -23,6 +23,7 @@ import {
 import { matchCandidateToJob, type MatchResult } from "./matching_engine"
 import { evaluateFinalJobEligibility, normalizeDiscoveredJob, type FinalJobEligibility, type SearchProfileRecord } from "./generic_discovery"
 import { evaluateSourceApplicability, parseSourceCapability, type SourceSelectionDiagnostic } from "./source_capabilities"
+import { type CliArgs, parseCliArgs } from "./cli_args"
 
 export type PipelineSourceStatus =
   | "success"
@@ -99,7 +100,7 @@ export interface PipelineArtifact {
     failed: number
     details: Array<{
       companyId: string
-      company?: string
+      company?: string | null
       provider: string
       identifier: string
       success: boolean
@@ -622,7 +623,7 @@ export async function runJobPipeline(options: PipelineOptions = {}): Promise<{ a
   const candidate = await loadCandidateProfile(options.candidateProfilePath)
   const allJobsForAudit = dedupePreferDirectAts([...validatedAggregatorAll, ...enrichedDirectAtsJobs]) as PipelineJob[]
   const byFinalKey = new Set(deduped.map(uniqueKey))
-  const jobs = await Promise.all(allJobsForAudit.map(async (job) => {
+  const jobs = await Promise.all(allJobsForAudit.map(async (job): Promise<PipelineJob> => {
     const requirements = extractJobRequirements(job)
     const eligibility = evaluateCandidateEligibility(candidate, requirements)
     const match = candidate && (eligibility.status === "pass" || eligibility.status === "unknown") ? matchCandidateToJob(candidate, job, eligibility, requirements) : undefined
@@ -742,19 +743,8 @@ export async function runJobPipeline(options: PipelineOptions = {}): Promise<{ a
   return { artifact, artifactPath }
 }
 
-function parseArgs(argv: string[]): Record<string, string | boolean> & { _: string[] } {
-  const parsed: Record<string, string | boolean> & { _: string[] } = { _: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]
-    if (!arg.startsWith("--")) {
-      parsed._.push(arg)
-      continue
-    }
-    const key = arg.slice(2)
-    if (["candidate", "format", "source", "limit", "registry", "history", "artifact-dir", "detail-cache", "user-id"].includes(key)) parsed[key] = argv[++i]
-    else parsed[key] = true
-  }
-  return parsed
+function parseArgs(argv: string[]): CliArgs {
+  return parseCliArgs(argv, ["candidate", "format", "source", "limit", "registry", "history", "artifact-dir", "detail-cache", "user-id"])
 }
 
 function formatPlain(artifact: PipelineArtifact, artifactPath?: string): string {

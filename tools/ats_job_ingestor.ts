@@ -7,10 +7,11 @@ import {
   type NormalizedJob,
 } from "./company_registry"
 import { providerApiUrl, providerBoardUrl } from "./ats_detector"
-import { loadAtsCompanyRegistry, providerRegion, type AtsBoardRegistrySource } from "./ats_board_registry"
+import { loadAtsCompanyRegistry, providerRegion, type AtsBoardRegistrySource, type AtsCompanyRegistry } from "./ats_board_registry"
 import { normalizeCacheUrl, type AvailabilityValidation } from "./job_availability_validator"
 import { readBoundedText, safeFetch, safeRedirectUrl, type SafeHttpResponse } from "./safe_http"
 import { DEFAULT_JOB_HISTORY_PATH, JsonJobHistoryStore, normalizeJobDescription, type HistoricalJob, type UpsertHistoryStats } from "./job_history"
+import { type CliArgs, parseCliArgs } from "./cli_args"
 
 interface FetchResponse {
   status: number
@@ -657,7 +658,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 const DEFAULT_SUCCESS_TTL_MS = 24 * 60 * 60 * 1000
 const DEFAULT_FAILURE_RETRY_MS = 60 * 60 * 1000
 
-function selectCompanies(registry: JsonCompanyRegistry, options: AtsIngestionOptions, history?: JsonJobHistoryStore, now = new Date()): { selected: CompanyRecord[]; skippedFresh: number; deferredBudget: number; rotationSlot?: number } {
+function selectCompanies(registry: AtsCompanyRegistry, options: AtsIngestionOptions, history?: JsonJobHistoryStore, now = new Date()): { selected: CompanyRecord[]; skippedFresh: number; deferredBudget: number; rotationSlot?: number } {
   let companies = registry.listCompanies().filter((company) => company.ats.verified && company.ats.status === "verified")
   if (options.company) companies = companies.filter((company) => company.id === options.company || company.canonicalName.toLowerCase().includes(options.company!.toLowerCase()))
   if (options.provider) companies = companies.filter((company) => company.ats.provider === options.provider)
@@ -795,19 +796,8 @@ export async function runAtsJobIngestion(options: AtsIngestionOptions = {}): Pro
   return { stats, results, jobs: dedupePreferDirectAts(results.flatMap((result) => result.jobs)), history, registrySource: loadedRegistry.source, registryWarning: loadedRegistry.warning }
 }
 
-function parseArgs(argv: string[]): Record<string, string | boolean> & { _: string[] } {
-  const parsed: Record<string, string | boolean> & { _: string[] } = { _: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]
-    if (!arg.startsWith("--")) {
-      parsed._.push(arg)
-      continue
-    }
-    const key = arg.slice(2)
-    if (["registry", "history", "format", "company", "provider", "limit", "concurrency"].includes(key)) parsed[key] = argv[++i]
-    else parsed[key] = true
-  }
-  return parsed
+function parseArgs(argv: string[]): CliArgs {
+  return parseCliArgs(argv, ["registry", "history", "format", "company", "provider", "limit", "concurrency"])
 }
 
 function formatStats(stats: AtsIngestionStats): string {

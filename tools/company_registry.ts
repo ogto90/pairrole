@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { detectAts, type AvailabilityValidation, type NormalizedJob } from "./job_availability_validator"
+import { type CliArgs, parseCliArgs } from "./cli_args"
 
 export type { NormalizedJob }
 
@@ -339,7 +340,9 @@ function employerPostingUrl(value: unknown): string | null {
   }
 }
 
-export function classifySecurityCategory(job: Pick<NormalizedJob, "title" | "category" | "categories" | "tags">): SecurityCategory | null {
+export function classifySecurityCategory(
+  job: Pick<NormalizedJob, "title"> & { category?: unknown; categories?: unknown; tags?: unknown },
+): SecurityCategory | null {
   const title = typeof job.title === "string" ? job.title : ""
   if (/\b(physical security|security guard|loss prevention)\b/i.test(title)) return null
   if (isSecurityLeadershipTitle(title)) return "security_management"
@@ -842,19 +845,8 @@ function jobsFromUnknown(data: unknown): NormalizedJob[] {
   return []
 }
 
-function parseArgs(argv: string[]): Record<string, string | boolean> & { _: string[] } {
-  const parsed: Record<string, string | boolean> & { _: string[] } = { _: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]
-    if (!arg.startsWith("--")) {
-      parsed._.push(arg)
-      continue
-    }
-    const key = arg.slice(2)
-    if (["registry", "format", "limit"].includes(key)) parsed[key] = argv[++i]
-    else parsed[key] = true
-  }
-  return parsed
+function parseArgs(argv: string[]): CliArgs {
+  return parseCliArgs(argv, ["registry", "format", "limit"])
 }
 
 function print(data: unknown, format: string): void {

@@ -13,6 +13,7 @@ import {
   type JobObservation,
 } from "./company_registry"
 import { readBoundedText, safeFetch, safeRedirectUrl, type SafeHttpResponse } from "./safe_http"
+import { type CliArgs, parseCliArgs } from "./cli_args"
 
 interface FetchResponse {
   status: number
@@ -695,19 +696,8 @@ export async function runAtsDetector(options: AtsDetectorOptions = {}): Promise<
   return { stats, outcomes, registry }
 }
 
-function parseArgs(argv: string[]): Record<string, string | boolean> & { _: string[] } {
-  const parsed: Record<string, string | boolean> & { _: string[] } = { _: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]
-    if (!arg.startsWith("--")) {
-      parsed._.push(arg)
-      continue
-    }
-    const key = arg.slice(2)
-    if (["registry", "format", "limit", "provider", "concurrency"].includes(key)) parsed[key] = argv[++i]
-    else parsed[key] = true
-  }
-  return parsed
+function parseArgs(argv: string[]): CliArgs {
+  return parseCliArgs(argv, ["registry", "format", "limit", "provider", "concurrency"])
 }
 
 function formatStats(stats: AtsRunStats): string {

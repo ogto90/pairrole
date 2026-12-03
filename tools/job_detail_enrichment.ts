@@ -321,7 +321,7 @@ function jsonLdSalary(posting: Record<string, unknown>): JobDetailEnrichment["sa
   return { raw: base }
 }
 
-function structuredFromText(detailText: string): JobDetailEnrichment["structured"] {
+function structuredFromText(detailText: string): NonNullable<JobDetailEnrichment["structured"]> {
   return {
     allowedCountries: [...detailText.matchAll(/\b(United States|USA|U\.S\.|Austria|Germany|Canada|United Kingdom|UK)\b/gi)].map((match) => match[1]),
     allowedRegions: [...detailText.matchAll(/\b(Europe|European Union|EU|EMEA|Worldwide|Global|North America|APAC|LATAM)\b/gi)].map((match) => match[1]),
@@ -734,7 +734,7 @@ function initStats(): EnrichmentStats {
   return emptyEnrichmentStats()
 }
 
-function bump(stats: EnrichmentStats, source: string, field: keyof Omit<EnrichmentStats, "bySource">): void {
+function bump(stats: EnrichmentStats, source: string, field: keyof EnrichmentSourceStats): void {
   stats[field] = (stats[field] ?? 0) + 1
   stats.bySource[source] ??= emptySourceStats()
   stats.bySource[source][field] = (stats.bySource[source][field] ?? 0) + 1
@@ -787,12 +787,12 @@ export async function enrichJobs(jobs: NormalizedJob[], options: EnrichmentOptio
     stats.considered += 1
     counters.considered += 1
     if (isUsableFullJobDescription(job.description)) {
-      stats.candidatesAlreadyFull += 1
-      counters.candidatesAlreadyFull += 1
+      stats.candidatesAlreadyFull = (stats.candidatesAlreadyFull ?? 0) + 1
+      counters.candidatesAlreadyFull = (counters.candidatesAlreadyFull ?? 0) + 1
     }
     if (needsEnrichment(job)) {
-      stats.candidatesNeedingEnrichment += 1
-      counters.candidatesNeedingEnrichment += 1
+      stats.candidatesNeedingEnrichment = (stats.candidatesNeedingEnrichment ?? 0) + 1
+      counters.candidatesNeedingEnrichment = (counters.candidatesNeedingEnrichment ?? 0) + 1
     }
   })
   // Round-robin sources while preserving each source's order.
