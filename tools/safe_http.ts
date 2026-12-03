@@ -153,7 +153,8 @@ function decompress(response: NodeJS.ReadableStream, encoding: string | null): N
 }
 
 export function decodedBodyStream(response: Readable, encoding: string | null): ReadableStream<Uint8Array> {
-  return Readable.toWeb(decompress(response, encoding) as Readable) as ReadableStream<Uint8Array>
+  // node:stream/web and the global ReadableStream type the same runtime object differently.
+  return Readable.toWeb(decompress(response, encoding) as Readable) as unknown as ReadableStream<Uint8Array>
 }
 
 export async function safeHttpRequest(

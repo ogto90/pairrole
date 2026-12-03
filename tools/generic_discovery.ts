@@ -1788,7 +1788,7 @@ export async function runGenericDiscovery(options: GenericDiscoveryOptions): Pro
       retention_pruned: 0,
       retention_failures: 0,
     })
-    if (!persist) return
+    if (!persist || !store) return
     const persistableTraceRecords = capped.records.map((record) => {
       const metadata = { ...record.metadata }
       delete metadata.trace_selection_priority
@@ -1933,6 +1933,7 @@ export async function runGenericDiscovery(options: GenericDiscoveryOptions): Pro
     const existingByKey = new Map<string, Record<string, unknown>>()
     const existingByWeakIdentity = new Map<string, Record<string, unknown>[]>()
     for (const row of existingRows) {
+      // Database rows: these columns are nullable text.
       const existing = normalizeDiscoveredJob({
         source: row.source,
         sourceJobId: row.source_job_id,
@@ -1946,7 +1947,7 @@ export async function runGenericDiscovery(options: GenericDiscoveryOptions): Pro
         description: row.description,
         descriptionKind: row.description_kind,
         postedAt: row.posted_at,
-      }, String(row.source))
+      } as NormalizedJob, String(row.source))
       if (existing) existingByKey.set(discoveryKey(existing), row)
       const weakKey = weakDuplicateBucketKey(row.company, row.title, row.location)
       const bucket = existingByWeakIdentity.get(weakKey) ?? []
@@ -2070,7 +2071,7 @@ export async function runGenericDiscovery(options: GenericDiscoveryOptions): Pro
       processedJobIds.push(persisted.id)
       if (persisted.created) stats.new_jobs += 1
       else stats.existing_jobs += 1
-      persistedCandidates.push({ job, existing, observation, sourceContext, persisted })
+      persistedCandidates.push({ job, existing, observation, sourceContext, persisted: { ...persisted, id: persisted.id } })
     }
     recordTiming("job_upserts_and_identity_context_ms", persistJobsStartedAt)
     const suppressionStartedAt = performance.now()

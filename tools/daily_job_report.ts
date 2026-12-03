@@ -9,6 +9,7 @@ import { connect as tlsConnect, type TLSSocket } from "node:tls"
 import { connect as netConnect, type Socket } from "node:net"
 import { runJobPipeline, uniqueKey, type PipelineArtifact, type PipelineJob, type PipelineOptions } from "./job_pipeline"
 import { buildSearchQueries, createSupabaseDiscoveryStoreFromEnv, normalizeDiscoveredJob, type SearchProfileRecord } from "./generic_discovery"
+import { type CliArgs, parseCliArgs } from "./cli_args"
 
 export interface DailyReportOptions {
   pipelineRunner?: typeof runJobPipeline
@@ -121,12 +122,13 @@ function escapeHtml(value: unknown): string {
     .replace(/"/g, "&quot;")
 }
 
+const LATEX_ESCAPES: Record<string, string> = {
+  "\\": "\\textbackslash{}", "#": "\\#", "$": "\\$", "%": "\\%", "&": "\\&", "_": "\\_",
+  "{": "\\{", "}": "\\}", "^": "\\textasciicircum{}", "~": "\\textasciitilde{}",
+}
+
 function escapeLatex(value: unknown): string {
-  return String(value ?? "")
-    .replace(/[\\#$%&_{}^~]/g, (character) => ({
-      "\\": "\\textbackslash{}", "#": "\\#", "$": "\\$", "%": "\\%", "&": "\\&", "_": "\\_",
-      "{": "\\{", "}": "\\}", "^": "\\textasciicircum{}", "~": "\\textasciitilde{}",
-    })[character])
+  return String(value ?? "").replace(/[\\#$%&_{}^~]/g, (character) => LATEX_ESCAPES[character] ?? character)
 }
 
 function wrapText(items: string[], fallback: string): string {
@@ -419,8 +421,10 @@ function smtpOptionsFromEnv(): SmtpOptions | null {
 async function sendWithSmtp(emlPath: string, smtp: SmtpOptions): Promise<{ sent: boolean; error?: string }> {
   const message = await readFile(emlPath, "utf8")
   const socket = await new Promise<Socket | TLSSocket>((resolvePromise, reject) => {
-    const connectFn = smtp.secure === false ? netConnect : tlsConnect
-    const conn = connectFn({ host: smtp.host, port: smtp.port }, () => resolvePromise(conn))
+    const onConnect = () => resolvePromise(conn)
+    const conn: Socket | TLSSocket = smtp.secure === false
+      ? netConnect({ host: smtp.host, port: smtp.port }, onConnect)
+      : tlsConnect({ host: smtp.host, port: smtp.port }, onConnect)
     const timer = setTimeout(() => {
       conn.destroy()
       reject(new Error(`SMTP connection to ${smtp.host}:${smtp.port} timed out`))
@@ -624,19 +628,8 @@ export async function createDailyReport(options: DailyReportOptions = {}): Promi
   return { artifact: pipeline.artifact, artifactPath: pipeline.artifactPath, outDir, htmlPath, textPath, emlPath, generatedCvs, topJobs, sent, sendError }
 }
 
-function parseArgs(argv: string[]): Record<string, string | boolean> & { _: string[] } {
-  const parsed: Record<string, string | boolean> & { _: [] } = { _: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]
-    if (!arg.startsWith("--")) {
-      parsed._.push(arg)
-      continue
-    }
-    const key = arg.slice(2)
-    if (["threshold", "top", "out-dir", "recipient", "sender", "source", "limit", "sendmail", "user-id"].includes(key)) parsed[key] = argv[++i]
-    else parsed[key] = true
-  }
-  return parsed
+function parseArgs(argv: string[]): CliArgs {
+  return parseCliArgs(argv, ["threshold", "top", "out-dir", "recipient", "sender", "source", "limit", "sendmail", "user-id"])
 }
 
 async function main(): Promise<number> {

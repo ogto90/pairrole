@@ -124,7 +124,6 @@ export async function processJobEvidence(input: {
         language: eligibility.language,
         employment_type: eligibility.employmentType,
         seniority: eligibility.seniority,
-        reason: eligibility.reason,
       },
       description_kind: job.descriptionKind,
     }

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { dirname, resolve } from "node:path"
 import { isIP } from "node:net"
 import { readBoundedText, resolveSafeDestination, safeFetch, safeRedirectUrl, type HostResolver, type SafeHttpResponse } from "./safe_http"
+import { type CliArgs, parseCliArgs } from "./cli_args"
 
 export type ValidationStatus = "active" | "expired" | "uncertain" | "validation_failed"
 export type ValidationMethod =
@@ -39,6 +40,8 @@ export interface NormalizedJob {
   validThrough?: string | null
   isActive?: boolean | null
   validation?: AvailabilityValidation
+  /** Pipeline bookkeeping (discovery times, merged source URLs). */
+  metadata?: Record<string, unknown>
   [key: string]: unknown
 }
 
@@ -609,22 +612,8 @@ export async function validateJobs(jobs: NormalizedJob[], options: ValidatorOpti
   return { results, all, stats }
 }
 
-function parseArgs(argv: string[]): Record<string, string | boolean> & { _: string[] } {
-  const parsed: Record<string, string | boolean> & { _: string[] } = { _: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]
-    if (!arg.startsWith("--")) {
-      parsed._.push(arg)
-      continue
-    }
-    const key = arg.slice(2)
-    if (["format", "cache", "input", "concurrency", "title", "company"].includes(key)) {
-      parsed[key] = argv[++i]
-    } else {
-      parsed[key] = true
-    }
-  }
-  return parsed
+function parseArgs(argv: string[]): CliArgs {
+  return parseCliArgs(argv, ["format", "cache", "input", "concurrency", "title", "company"])
 }
 
 async function main(): Promise<number> {

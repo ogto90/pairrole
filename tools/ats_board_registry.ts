@@ -31,7 +31,7 @@ export interface AtsBoardRow {
 
 export interface AtsCompanyRegistry {
   listCompanies(): CompanyRecord[]
-  getById(id: string): CompanyRecord | undefined
+  getById(id: string): CompanyRecord | null | undefined
 }
 
 export interface AtsBoardRepository {

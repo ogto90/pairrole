@@ -215,7 +215,7 @@ function evidence(field: string, text: unknown, source = field, confidence = 0.9
 
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
-  return value.filter((item): item is string => typeof item === "string" && item.trim()).map((item) => item.trim())
+  return value.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim())
 }
 
 function normalizeCountry(raw: string): string | null {
@@ -257,7 +257,7 @@ function regionContainsCountry(region: RegionCode, country: string): boolean {
 
 function parseJsonProfile(raw: string, source: string): CandidateProfile {
   const parsed = JSON.parse(raw) as CandidateProfile
-  return { schemaVersion: parsed.schemaVersion ?? 1, source, ...parsed }
+  return { ...parsed, schemaVersion: parsed.schemaVersion ?? 1, source: parsed.source ?? source }
 }
 
 function parseMarkdownProfile(raw: string, source: string): CandidateProfile {
@@ -317,11 +317,16 @@ function textForJob(job: NormalizedJob): string {
   ].filter((value) => value !== undefined && value !== null).map(String).join("\n")
 }
 
+function stringOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null
+}
+
 function inferWorkplace(job: NormalizedJob): WorkplaceType {
+  const workplaceType = stringOrNull(job.workplaceType)
   return classifyWorkModel({
-    title: job.title, location: job.location, description: job.description,
-    remoteScope: job.workplaceType ?? (typeof job.remote === "string" ? job.remote : job.remote === true ? "remote" : null),
-    structuredWorkModel: job.sourceType === "ats" ? job.workplaceType : null,
+    title: job.title, location: stringOrNull(job.location), description: stringOrNull(job.description),
+    remoteScope: workplaceType ?? (typeof job.remote === "string" ? job.remote : job.remote === true ? "remote" : null),
+    structuredWorkModel: job.sourceType === "ats" ? workplaceType : null,
   })
 }
 
