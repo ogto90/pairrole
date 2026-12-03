@@ -14,6 +14,7 @@ from ui.dashboard import (
     get_dashboard_context_snapshot,
     render_applications,
     render_dashboard,
+    run_auto_rejection_check,
     render_gap_analytics_page,
     save_dashboard_context_snapshot,
     _load_gap_analytics_data_cached,
@@ -99,6 +100,7 @@ def main() -> None:
         st.stop()
     try:
         user_id = resolve_application_user_id(client)
+        run_auto_rejection_check(client, user_id=user_id)
         if st.query_params.get("view") == "cv_diff":
             render_cv_diff(client, user_id)
             return
