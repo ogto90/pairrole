@@ -32,9 +32,12 @@ from matching.candidate_profile_persistence import (
 from matching.candidate_profile import CandidateProfile
 from matching.application_lifecycle import (
     ALLOWED_TRANSITIONS,
+    AUTO_REJECT_AFTER_DAYS,
     can_archive_state,
     can_apply_state,
+    due_for_auto_rejection,
     lifecycle_state,
+    stage_before_rejection,
     workflow_timestamp_column,
 )
 from matching.holistic_matcher import (
@@ -1206,6 +1209,24 @@ def transition_job_lifecycle(
         raise PersistenceError(f"This listing is already {target}.")
     if target == "applied" and (job is None or job.id != job_id or not can_apply_job(job)):
         raise PersistenceError("Rate this listing and generate a usable tailored CV before marking it applied.")
+    if target == "undo_rejection":
+        if target not in ALLOWED_TRANSITIONS.get(state, frozenset()) or not app:
+            raise PersistenceError(f"Only a rejected application can be restored, not one in state {state}.")
+        previous = stage_before_rejection(app)
+        if previous is None:
+            raise PersistenceError("This application has no earlier stage to return to. Use Reopen instead.")
+        now = datetime.now(timezone.utc).isoformat()
+        # The earlier stage dates stay; status_changed_at restarts the 40-day wait.
+        client.json_request(
+            "PATCH", f"/rest/v1/applications?id=eq.{app['id']}&user_id=eq.{user_id}&job_id=eq.{job_id}&status=eq.rejected",
+            {"status": previous, "rejected_at": None, "status_changed_at": now}, prefer="return=representation",
+        )
+        if update_session_state:
+            _record_dashboard_lifecycle_override(
+                user_id, job_id, review_status=previous, application_status=previous,
+                status_changed_at=now, rejected_at=None,
+            )
+        return
     if target == "reopen":
         if target not in ALLOWED_TRANSITIONS.get(state, frozenset()):
             raise PersistenceError(f"Cannot reopen a listing in state {state}.")
@@ -1280,6 +1301,81 @@ def transition_job_lifecycle(
     )
 
 
+def auto_reject_stale_applications(
+    client: SupabaseRestClient, *, user_id: str, now: datetime | None = None,
+) -> list[int]:
+    """Mark applications rejected that have sat at "applied" for AUTO_REJECT_AFTER_DAYS.
+
+    Returns the job ids that changed. Each update is conditional on the row
+    still being "applied", so a status set meanwhile is never overwritten.
+    """
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=AUTO_REJECT_AFTER_DAYS)).isoformat()
+    rows = _get_rows(client, "applications", {
+        "select": "id,job_id,status,applied_at,status_changed_at",
+        "user_id": f"eq.{user_id}", "status": "eq.applied", "applied_at": f"lt.{cutoff}",
+        "order": "id.asc", "limit": "1000",
+    })
+    stamp = now.isoformat()
+    rejected: list[int] = []
+    for row in rows:
+        if not due_for_auto_rejection(row, now):
+            continue
+        updated = client.json_request(
+            "PATCH",
+            f"/rest/v1/applications?id=eq.{int(row['id'])}&user_id=eq.{user_id}&status=eq.applied",
+            {"status": "rejected", "rejected_at": stamp, "status_changed_at": stamp},
+            prefer="return=representation",
+        )
+        if updated:
+            rejected.append(int(row["job_id"]))
+    return rejected
+
+
+_AUTO_REJECT_CHECK_SECONDS = 3600
+
+
+def run_auto_rejection_check(client: SupabaseRestClient, *, user_id: str) -> None:
+    """Run the auto-rejection sweep at most hourly per session; leave a notice if it changed anything."""
+    checked = st.session_state.get("auto_reject_checked_at")
+    if checked is not None and time.monotonic() - checked < _AUTO_REJECT_CHECK_SECONDS:
+        return
+    st.session_state["auto_reject_checked_at"] = time.monotonic()
+    try:
+        job_ids = auto_reject_stale_applications(client, user_id=user_id)
+    except PersistenceError:
+        logging.exception("Automatic rejection of stale applications failed; it retries next hour")
+        return
+    if not job_ids:
+        return
+    # Lifecycle writes don't expire cached pages, and other sessions have no override.
+    invalidate_supabase_read_cache()
+    for job_id in job_ids:
+        _record_dashboard_lifecycle_override(
+            user_id, job_id, review_status="rejected", application_status="rejected",
+        )
+    st.session_state["auto_rejected_flash"] = st.session_state.get("auto_rejected_flash", 0) + len(job_ids)
+
+
+def _open_closed_applications() -> None:
+    st.session_state["_pending_app_page"] = "Applications"
+    st.session_state["application_stage_filter"] = "Closed"
+    st.session_state["_app_rerun_requested"] = True
+
+
+def _render_auto_rejected_notice() -> None:
+    _honor_app_rerun_request()
+    count = st.session_state.pop("auto_rejected_flash", 0)
+    if not count:
+        return
+    notice, action = st.columns([4, 1], vertical_alignment="center")
+    notice.info(
+        f"{count} application{'s were' if count != 1 else ' was'} marked rejected: still at Applied "
+        f"{AUTO_REJECT_AFTER_DAYS} days after applying. If a company replies, use Undo rejection on its card."
+    )
+    action.button("Show closed", key="auto-rejected-open", on_click=_open_closed_applications)
+
+
 def mark_applied(
     client: SupabaseRestClient,
     *,
@@ -1321,6 +1417,18 @@ def _open_active_applications() -> None:
     # app.py applies this before drawing the page selector on the next full run.
     st.session_state["_pending_app_page"] = "Applications"
     st.session_state["application_stage_filter"] = "Active"
+    st.session_state["_app_rerun_requested"] = True
+
+
+def _honor_app_rerun_request() -> None:
+    """Escalate a notice button's fragment rerun to the full run that switches pages.
+
+    The notices' buttons sit inside fragments and use on_click callbacks, which
+    run even though the notice is not drawn again; a callback cannot rerun the
+    app itself, so it leaves this request for the fragment to act on.
+    """
+    if st.session_state.pop("_app_rerun_requested", False):
+        _reload_app()
 
 
 def archive_job(
@@ -2552,6 +2660,22 @@ def _render_lifecycle_actions(
 ) -> None:
     state = job.lifecycle_status
     if state in {"hired", "rejected", "withdrawn", "no_response", "ignored", "archived"}:
+        previous = stage_before_rejection(
+            {"applied_at": job.applied_at, "interview_at": job.interview_at, "offer_at": job.offer_at}
+        ) if state == "rejected" else None
+        if previous and st.button(
+            "Undo rejection", key=f"undo-rejection-{job.id}", disabled=disabled,
+            help=f"Move this application back to {previous.capitalize()}.",
+        ):
+            try:
+                transition_job_lifecycle(
+                    client, user_id=user_id, job_id=job.id, target="undo_rejection",
+                    has_current_fit=job.fit_score is not None,
+                )
+            except (PersistenceError, ValueError) as exc:
+                st.error(str(exc))
+            else:
+                _reload_app()
         if st.button("Reopen / Restore", key=f"reopen-{job.id}", disabled=disabled):
             try:
                 transition_job_lifecycle(
@@ -3811,6 +3935,7 @@ def _render_dashboard_body(
         st.info(flash)
     if flash := st.session_state.pop("employment_type_decision_flash", None):
         st.info(flash)
+    _render_auto_rejected_notice()
     if flash := st.session_state.pop("application_action_error", None):
         st.error(f"Could not update the application: {flash}")
     if flash := st.session_state.pop("applied_flash", None):
@@ -4045,6 +4170,7 @@ def render_applications(
     ):
         render_interview_prep(client, user_id=user_id, job_id=selected_interview_job)
         return
+    _render_auto_rejected_notice()
     if flash := st.session_state.pop("application_action_error", None):
         st.error(f"Could not update the application: {flash}")
     controls = st.columns([1.1, 2.2])
