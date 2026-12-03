@@ -93,6 +93,14 @@ def test_summary_is_compact_and_preserves_python_eligibility_decision():
     assert restored.actionable == job.actionable
 
 
+def test_summary_keeps_the_description_language_without_the_description():
+    job = replace(_job(1), posting_language="german")
+    summary = compact_job_summary(job, active_profile_id=22)
+
+    assert summary["posting_language"] == "german"
+    assert "description" not in summary
+
+
 def test_summary_dependency_fingerprint_changes_for_every_revision_and_content():
     job = _job(1)
     base = summary_input_fingerprint(

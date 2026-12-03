@@ -373,3 +373,11 @@ div[class*="st-key-archive-action"] .stButton button:not([data-testid="stBaseBut
     background: #303746;
     color: #ffffff;
 }
+/* Shown when the job description is not written in English. */
+.jd-language-note {
+    border-left: 3px solid #d9a441;
+    color: #e8c98a;
+    font-size: 0.84rem;
+    margin: -0.3rem 0 0.7rem;
+    padding: 0.15rem 0 0.15rem 0.55rem;
+}

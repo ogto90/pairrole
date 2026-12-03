@@ -21,7 +21,7 @@ from matching.candidate_profile_persistence import PersistenceError, SupabaseRes
 # Bump when eligibility/decision logic changes. The database compares stored
 # summaries with the value written by sync_summary_algorithm_version(), so a bump
 # marks every summary stale and the background rebuild refreshes them.
-SUMMARY_ALGORITHM_VERSION = 2
+SUMMARY_ALGORITHM_VERSION = 3
 PAGE_SIZE = 50
 _SYNCED_ALGORITHM_VERSION_TARGETS: set[str] = set()
 DETAIL_FIELDS = {"description", "fit_strengths", "fit_gaps", "fit_job_snapshot"}
@@ -47,6 +47,7 @@ SUMMARY_CARD_FIELDS = {
     "eligibility_reason", "role_reason", "location_reason",
     "employment_type_reason", "seniority_reason",
     "metadata_quality_issues", "description_available", "fit_fingerprint",
+    "posting_language",
 }
 
 

@@ -21,6 +21,7 @@ from matching.job_metadata_overrides import (
     effective_metadata_issues,
     resolve_effective_job_metadata,
 )
+from matching.posting_language import description_language
 from matching.tailored_cv_expiration import artifacts_available
 
 ACTIVE_MATCHER_VERSION = "holistic_fit_v1"
@@ -143,6 +144,8 @@ class DashboardJob:
     location_reason: str = ""
     work_model_reason: str = ""
     language_reason: str = ""
+    # The language the description is written in (matching.posting_language).
+    posting_language: str = ""
     employment_type_reason: str = ""
     seniority_reason: str = ""
     metadata_quality_issues: tuple[str, ...] = ()
@@ -526,6 +529,7 @@ def merge_dashboard_rows(
                 location_reason=eligibility.location_reason,
                 work_model_reason=eligibility.work_model_reason,
                 language_reason=eligibility.language_reason,
+                posting_language=description_language(description) if description else "",
                 employment_type_reason=eligibility.employment_type_reason,
                 seniority_reason=eligibility.seniority_reason,
             )
