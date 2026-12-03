@@ -78,7 +78,7 @@ def test_check_lines_summarize_the_guard_report():
 def test_tailoring_review_states():
     unconfirmed = tailoring_review(TEMPLATE_CV, {"tailoring_guardrails_sha256": SHA})
     assert unconfirmed["confirmed"] is False and unconfirmed["problems"] == []
-    assert unconfirmed["counts"] == {"locked texts": 1, "do-not-claim rules": 2, "facts": 2, "bank bullets": 2, "alternatives": 2}
+    assert unconfirmed["counts"] == {"locked text": 1, "do-not-claim rule": 2, "fact": 2, "bank bullet": 2, "alternative": 2}
     confirmed = tailoring_review(TEMPLATE_CV, {"tailoring_guardrails_sha256": SHA, "tailoring_guardrails_confirmed_at": "2026-12-03"})
     assert confirmed["confirmed"] is True
     stale = tailoring_review(TEMPLATE_CV, {"tailoring_guardrails_sha256": "0" * 64, "tailoring_guardrails_confirmed_at": "2026-12-03"})
@@ -119,6 +119,18 @@ def test_profile_panel_requires_confirmation_and_confirms_the_reviewed_hash():
     method, path, payload = profile_ui._APPTEST_CLIENT.writes[-1]
     assert method == "PATCH" and f"tailoring_guardrails_sha256=eq.{SHA}" in path
     assert set(payload) == {"tailoring_guardrails_confirmed_at"}
+    # Confirmation is shown once, in the tailoring panel, not as an upload message.
+    assert not any("Tailoring guardrails confirmed" in str(item.value) for item in app.success)
+
+
+def test_profile_panel_counts_use_singular_and_plural():
+    from streamlit.testing.v1 import AppTest
+
+    _fresh_context()
+    profile_ui._APPTEST_CLIENT = _template_client()
+    app = AppTest.from_function(profile_ui._render_profile_app_test, default_timeout=10).run()
+    caption = " ".join(str(item.value) for item in app.caption)
+    assert "1 locked text ·" in caption and "2 do-not-claim rules" in caption and "2 facts" in caption
 
 
 def test_profile_panel_shows_contract_errors_for_unsupported_cvs():

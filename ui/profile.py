@@ -124,7 +124,7 @@ def _render_tailoring_guardrails(client: SupabaseRestClient, user_id: str, cv: d
     counts = review["counts"]
     st.caption(
         f"Page limit {guardrails.page_limit} · spelling {guardrails.spelling} · "
-        + " · ".join(f"{value} {name}" for name, value in counts.items())
+        + " · ".join(f"{value} {name if value == 1 else name + 's'}" for name, value in counts.items())
     )
     with st.expander("Review tailoring guardrails", expanded=not review["confirmed"]):
         if guardrails.editable_headline_lines:
@@ -160,7 +160,7 @@ def _render_tailoring_guardrails(client: SupabaseRestClient, user_id: str, cv: d
 
         tailoring_readiness.clear()
         st.session_state.pop(key, None)
-        st.session_state["profile_cv_flash"] = "Tailoring guardrails confirmed"
+        # The panel's own "Guardrails confirmed" status is the confirmation.
         st.rerun(scope="fragment")
 
 
