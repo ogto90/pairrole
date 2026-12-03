@@ -21,6 +21,7 @@ from .cv_normalizer import (
     augment_explicit_skill_capabilities,
     normalize_extracted_profile,
 )
+from .cv_template import strip_latex_comments
 
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 DEFAULT_OPENAI_REASONING_EFFORT = "medium"
@@ -186,6 +187,11 @@ def parse_candidate_profile(
 
     if not isinstance(latex_text, str) or not latex_text.strip():
         raise ValueError("latex_text must be a non-empty string")
+    # Comments hold the owner's private notes and tailoring guardrails; the
+    # parser never needs them.
+    latex_text = strip_latex_comments(latex_text)
+    if not latex_text.strip():
+        raise ValueError("latex_text must contain more than LaTeX comments")
     if not isinstance(cv_version_id, int) or isinstance(cv_version_id, bool) or cv_version_id <= 0:
         raise ValueError("cv_version_id must be a positive integer")
 
