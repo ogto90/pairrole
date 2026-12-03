@@ -622,7 +622,7 @@ def _render_lifecycle_actions(
             _retry_rating(job, client, user_id, cv_version_id, active_profile_id, failed_fingerprints)
     elif job.fit_score is not None and can_rerate_job(job):
         if st.button("Re-rate", key=f"rerate-{job.id}", disabled=disabled):
-            _retry_rating(job, client, user_id, cv_version_id, active_profile_id, failed_fingerprints)
+            _retry_rating(job, client, user_id, cv_version_id, active_profile_id, failed_fingerprints, refresh=True)
     elif job.previous_profile_rating and can_rerate_job(job):
         if st.button("Rate with current profile", key=f"rate-current-{job.id}", disabled=disabled):
             _retry_rating(job, client, user_id, cv_version_id, active_profile_id, failed_fingerprints)
@@ -947,7 +947,7 @@ def _save_and_rate(job, pasted, client, user_id, cv_version_id, profile_id, fail
     _reload_app()
 
 
-def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_fingerprints) -> None:
+def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_fingerprints, *, refresh: bool = False) -> None:
     if profile_id is None or not can_rerate_job(job):
         st.error("The saved full JD or active CandidateProfile is unavailable.")
         return
@@ -956,8 +956,8 @@ def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_finger
         job = _hydrate_dashboard_job(client, user_id=user_id, job=job, include_description=True)
         if not job.description:
             raise PersistenceError("The verified job description is unavailable for rating.")
-        with st.spinner("Retrying AI Fit…"):
-            result = rate_job_with_manual_jd(client, user_id=user_id, cv_version_id=cv_version_id, candidate_profile_id=profile_id, job_id=job.id, jd_text=job.description)
+        with st.spinner("Re-rating AI Fit…" if refresh else "Retrying AI Fit…"):
+            result = rate_job_with_manual_jd(client, user_id=user_id, cv_version_id=cv_version_id, candidate_profile_id=profile_id, job_id=job.id, jd_text=job.description, refresh=refresh)
     except ManualJDOperationError as exc:
         if job.fit_fingerprint:
             failed_fingerprints[job.id] = job.fit_fingerprint

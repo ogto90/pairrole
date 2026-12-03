@@ -201,8 +201,12 @@ def rate_job_with_manual_jd(
     employment_type_decision: dict[str, str] | None = None,
     ai_client: Any | None = None,
     model: str = DEFAULT_MODEL,
+    refresh: bool = False,
 ) -> dict[str, Any]:
-    """Save a validated JD, then cache-hit or perform exactly one Fit call."""
+    """Save a validated JD, then cache-hit or perform exactly one Fit call.
+
+    ``refresh`` (Re-rate) skips the cache and replaces the saved result.
+    """
 
     text = validate_manual_jd(jd_text)
     row = _job_row(client, job_id)
@@ -454,7 +458,7 @@ def rate_job_with_manual_jd(
             matcher_version=HOLISTIC_MATCHER_VERSION,
             model=model,
         )
-        cached = get_by_fingerprint(client, user_id=user_id, evaluation_fingerprint=fingerprint)
+        cached = None if refresh else get_by_fingerprint(client, user_id=user_id, evaluation_fingerprint=fingerprint)
         if cached is not None:
             return {
                 "fit_assessment_id": int(cached["id"]),
@@ -502,6 +506,7 @@ def rate_job_with_manual_jd(
                 matcher_version=HOLISTIC_MATCHER_VERSION,
                 model=model,
             ),
+            replace=refresh,
         )
         return {
             "fit_assessment_id": int(saved["id"]),

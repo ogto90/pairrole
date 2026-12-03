@@ -1043,7 +1043,7 @@ def test_rate_and_retry_actions_use_the_existing_manual_jd_fit_workflow(monkeypa
     assert len(calls) == 1
     assert calls[0][1] == {
         "user_id": "user-1", "cv_version_id": 3, "candidate_profile_id": 7,
-        "job_id": 10, "jd_text": "A complete job description",
+        "job_id": 10, "jd_text": "A complete job description", "refresh": False,
     }
     assert summary_refreshes == [{"user_id": "user-1", "job_id": 10}]
     assert reruns == [{"scope": "app"}]
@@ -1400,3 +1400,24 @@ def test_manual_verification_saves_the_reason_the_user_chose(monkeypatch):
         "reason": "The requisition is no longer listed",
     }]
     assert "manual_verification_job_id" not in state
+
+
+def test_rerate_button_requests_a_fresh_rating(monkeypatch):
+    calls = []
+    patch_dashboard(monkeypatch, "rate_job_with_manual_jd",
+        lambda *args, **kwargs: calls.append(kwargs) or {"fit_score": 60, "strengths": [], "gaps": []})
+    patch_dashboard(monkeypatch, "_refresh_listing_summary_after_action", lambda _client, **kwargs: None)
+    patch_dashboard(monkeypatch, "_hydrate_dashboard_job", lambda _client, **kwargs: kwargs["job"])
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
+        session_state={}, spinner=lambda *_: nullcontext(), rerun=lambda **kwargs: None,
+        error=lambda *_: pytest.fail("unexpected dashboard error"),
+    ))
+    row = DashboardJob(
+        id=11, source="manual", company="Acme", title="Security Lead", location=None,
+        remote_scope=None, source_url=None, application_url=None, availability_status="active",
+        verification_status="verified", review_status="rated", posted_at=None, first_seen_at=None,
+        last_seen_at=None, fit_score=80, fit_assessment_id=5, fit_fingerprint="f" * 64,
+        description="A complete job description", description_kind="full", is_manual=True,
+    )
+    _retry_rating(row, object(), "user-1", 3, 7, {}, refresh=True)
+    assert calls[0]["refresh"] is True
