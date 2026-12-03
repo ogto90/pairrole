@@ -428,12 +428,16 @@ def _render_job(
                     st.error(str(exc))
             details = st.session_state.get(detail_key)
             if details:
+                if rated := _format_rated_at(details.get("fit_rated_at")):
+                    st.caption(f"Rated {rated}")
                 for label, field in (("Strengths", "fit_strengths"), ("Gaps", "fit_gaps")):
                     values = details.get(field) or []
                     if values:
                         st.markdown(f"**{label}**")
                         st.markdown("\n".join(f"- {escape(str(item))}" for item in values))
         elif job.fit_score is not None and (job.fit_strengths or job.fit_gaps):
+            if rated := _format_rated_at(job.fit_rated_at):
+                st.caption(f"Rated {rated}")
             if job.fit_strengths:
                 st.markdown("<div class='fit-reasons-label'>STRENGTHS</div>", unsafe_allow_html=True)
                 st.markdown("\n".join(f"- {escape(item)}" for item in job.fit_strengths))
@@ -947,6 +951,26 @@ def _save_and_rate(job, pasted, client, user_id, cv_version_id, profile_id, fail
     _reload_app()
 
 
+def _format_rated_at(value: str | None) -> str | None:
+    """Local "3 Dec 2026, 19:12" for a stored rating time, or None."""
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    local = moment.astimezone()
+    return f"{local.day} {local:%b %Y, %H:%M}"
+
+
+def rerate_message(company: str, title: str, old: int | None, new: int) -> str:
+    if old is None or old == new:
+        return f"{company} — {title} re-rated: {new} (unchanged)." if old == new else f"{company} — {title} rated: {new}."
+    return f"{company} — {title} re-rated: {old} → {new}."
+
+
 def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_fingerprints, *, refresh: bool = False) -> None:
     if profile_id is None or not can_rerate_job(job):
         st.error("The saved full JD or active CandidateProfile is unavailable.")
@@ -986,9 +1010,12 @@ def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_finger
         fit_fingerprint=result.get("fit_fingerprint") or job.fit_fingerprint,
         fit_strengths=tuple(result.get("strengths", [])),
         fit_gaps=tuple(result.get("gaps", [])),
+        fit_rated_at=result.get("rated_at"),
         fit_attempt_failed=False,
         review_status="rated",
     )
+    if refresh:
+        st.session_state["rerate_flash"] = rerate_message(job.company, job.title, job.fit_score, int(result["fit_score"]))
     _refresh_listing_summary_after_action(client, user_id=user_id, job_id=job.id)
     # Changing Fit moves the card to another dashboard group, so re-read the page.
     _reload_app()

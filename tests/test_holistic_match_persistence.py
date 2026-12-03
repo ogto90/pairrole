@@ -77,6 +77,7 @@ def test_replace_overwrites_the_existing_result_in_place():
     assert created is False
     assert replaced["id"] == first["id"]
     assert (replaced["fit_score"], replaced["strengths"], replaced["gaps"]) == (55, ["New strength"], ["New gap"])
+    assert replaced["rated_at"]  # a re-rate records when the new result was produced
     assert len(client.rows) == 1
     # Without replace, the saved result is reused unchanged.
     reused, _ = persist_fit(client, PAYLOAD)

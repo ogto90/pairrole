@@ -26,6 +26,7 @@ from .dashboard_bulk import (
 from .dashboard_cards import (
     _poll_preference_override_tasks,
     _render_job,
+    rerate_message,
 )
 from .dashboard_common import (
     RATE_BATCH_SIZE,
@@ -371,10 +372,17 @@ def _render_dashboard_body(
             with st.expander("Listings that could not be archived"):
                 for label, reason in failed:
                     st.caption(f"{label}: {reason}")
+    if flash := st.session_state.pop("rerate_flash", None):
+        st.success(flash)
     if flash := st.session_state.pop("bulk_rate_flash", None):
         if flash["rated"]:
             reused = f" {flash['cache_hits']} reused cached Fit results." if flash["cache_hits"] else ""
             st.success(f"{flash['rated']} listing{'s' if flash['rated'] != 1 else ''} rated.{reused}")
+            if changes := flash.get("score_changes"):
+                moved = sum(1 for _c, _t, old, new in changes if old != new)
+                with st.expander(f"Score changes: {moved} changed, {len(changes) - moved} unchanged"):
+                    for company, title, old, new in changes:
+                        st.caption(rerate_message(company, title, old, new))
         for company, title, reason in flash["failed"]:
             st.error(f"{company} — {title}: {reason}")
     for (error_user_id, job_id), message in list(st.session_state.get("preference_override_errors", {}).items()):
@@ -444,7 +452,7 @@ def _render_dashboard_body(
             )
         groups = group_needs_attention_jobs(visible)
         _render_pending_bulk_actions(visible, user_id=user_id)
-        st.caption(f"Rate selected eligible listings in batches of {RATE_BATCH_SIZE}; already-rated jobs are not rated again.")
+        st.caption(f"Rate selected rates listings in batches of {RATE_BATCH_SIZE}; already-rated listings get a fresh rating.")
         _render_bulk_actions(
             visible,
             client=client,

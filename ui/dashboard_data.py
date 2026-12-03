@@ -124,6 +124,7 @@ class DashboardJob:
     duplicate_match_updated_at: str | None = None
     fit_strengths: tuple[str, ...] = ()
     fit_gaps: tuple[str, ...] = ()
+    fit_rated_at: str | None = None
     tailored_cv_id: int | None = None
     tailored_cv_bucket: str | None = None
     tailored_tex_path: str | None = None

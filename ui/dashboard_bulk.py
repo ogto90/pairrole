@@ -38,6 +38,7 @@ from .dashboard_data import (
     DashboardJob,
     can_archive_job,
     can_rate_job,
+    can_rerate_job,
     can_retry_pending_evidence,
     can_select_job,
     sort_dashboard_jobs,
@@ -105,6 +106,11 @@ def pending_retry_cohorts(jobs: list[DashboardJob], attempted_ids: set[int] | No
     return verification, evidence
 
 
+def _bulk_rate_eligible(job: DashboardJob) -> bool:
+    """Unrated listings ready to rate, and rated ones that can be re-rated."""
+    return can_rate_job(job) or (job.fit_score is not None and can_rerate_job(job))
+
+
 def rate_jobs(
     jobs: list[DashboardJob],
     client: SupabaseRestClient,
@@ -116,8 +122,12 @@ def rate_jobs(
     progress_callback: Callable[[int, int], None] | None = None,
     result_callback: Callable[[DashboardJob, dict[str, Any]], None] | None = None,
 ) -> tuple[list[DashboardJob], int, list[tuple[DashboardJob, str]]]:
-    """Rate eligible selected jobs through the same cached Fit path as card actions."""
-    eligible = [job for job in jobs if can_rate_job(job)]
+    """Rate selected jobs through the same Fit path as card actions.
+
+    A listing that already has a current rating gets a fresh one, like the
+    card's Re-rate button; others use the cached Fit path.
+    """
+    eligible = [job for job in jobs if _bulk_rate_eligible(job)]
     if candidate_profile_id is None:
         return [], 0, [(job, "No active CandidateProfile is available for rating.") for job in eligible]
 
@@ -138,6 +148,7 @@ def rate_jobs(
                     candidate_profile_id=candidate_profile_id,
                     job_id=job.id,
                     jd_text=job.description or "",
+                    refresh=job.fit_score is not None,
                 )
             except (ManualJDOperationError, ManualJDValidationError, PersistenceError) as exc:
                 if job.fit_fingerprint:
@@ -164,14 +175,10 @@ def _run_bulk_rating_task(
     failed_fingerprints: dict[int, str],
 ) -> dict[str, Any]:
     fit_results: dict[int, dict[str, Any]] = {}
-    completed, cache_hits, failed = rate_jobs(
-        jobs,
-        client,
-        user_id=user_id,
-        cv_version_id=cv_version_id,
-        candidate_profile_id=candidate_profile_id,
-        failed_fingerprints=failed_fingerprints,
-        result_callback=lambda job, result: fit_results.__setitem__(job.id, {
+    score_changes: list[tuple[str, str, int | None, int]] = []
+
+    def record(job: DashboardJob, result: dict[str, Any]) -> None:
+        fit_results[job.id] = {
             "fit_fingerprint": result.get("fit_fingerprint") or job.fit_fingerprint,
             "_expected_fit_fingerprint": job.fit_fingerprint,
             "_expected_profile_id": candidate_profile_id,
@@ -179,7 +186,19 @@ def _run_bulk_rating_task(
             "fit_score": int(result["fit_score"]),
             "fit_strengths": tuple(result.get("strengths", [])),
             "fit_gaps": tuple(result.get("gaps", [])),
-        }),
+            "fit_rated_at": result.get("rated_at"),
+        }
+        if job.fit_score is not None:
+            score_changes.append((job.company, job.title, job.fit_score, int(result["fit_score"])))
+
+    completed, cache_hits, failed = rate_jobs(
+        jobs,
+        client,
+        user_id=user_id,
+        cv_version_id=cv_version_id,
+        candidate_profile_id=candidate_profile_id,
+        failed_fingerprints=failed_fingerprints,
+        result_callback=record,
     )
     return {
         "completed_ids": [job.id for job in completed],
@@ -187,6 +206,7 @@ def _run_bulk_rating_task(
         "failed": [(job.id, job.company, job.title, reason) for job, reason in failed],
         "cache_hits": cache_hits,
         "failed_fingerprints": failed_fingerprints,
+        "score_changes": score_changes,
     }
 
 
@@ -202,7 +222,7 @@ def start_bulk_rating(
     """Start selected Fit evaluations without blocking the dashboard thread."""
     if any(st.session_state.get(key) for key in ("bulk_archive_task", "bulk_rating_task", "bulk_rating_result")):
         return 0
-    eligible = [job for job in jobs if can_rate_job(job)]
+    eligible = [job for job in jobs if _bulk_rate_eligible(job)]
     if not eligible:
         return 0
     job_ids = [job.id for job in eligible]
@@ -300,6 +320,7 @@ def _apply_bulk_rating_result(user_id: str) -> bool:
         st.session_state.pop(f"archive-select-{job_id}", None)
     st.session_state["bulk_rate_flash"] = {
         "rated": completed_count,
+        "score_changes": list(result.get("score_changes", [])),
         "cache_hits": result["cache_hits"],
         "failed": [(company, title, reason) for _, company, title, reason in result["failed"]],
     }
@@ -432,7 +453,10 @@ def _render_bulk_actions(
         with st.container(key="archive-action-selected"):
             archive_clicked = st.button("Archive selected", key="archive-selected-jobs", disabled=operation_busy)
     with rate_column:
-        rate_clicked = st.button("Rate selected", key="rate-selected-jobs", disabled=operation_busy)
+        rate_clicked = st.button(
+            "Rate selected", key="rate-selected-jobs", disabled=operation_busy,
+            help="Rate selected listings. Already-rated listings get a fresh rating that replaces their score.",
+        )
     with update_column:
         update_clicked = st.button(
             "Update view",
@@ -513,7 +537,7 @@ def _render_bulk_actions(
         start_bulk_archive(client, user_id=user_id, jobs=archiveable_jobs)
         st.rerun(scope="fragment")
     else:
-        rateable = [job for job in selected_jobs if can_rate_job(job)]
+        rateable = [job for job in selected_jobs if _bulk_rate_eligible(job)]
         if not rateable:
             st.info("None of the selected listings has a verified full JD ready to rate.")
             return

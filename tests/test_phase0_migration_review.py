@@ -44,6 +44,7 @@ class Phase0MigrationReviewTests(unittest.TestCase):
             "20261127160000_dashboard_summary_algorithm_version_setting.sql",
             "20261203120000_cv_tailoring_v5.sql",
             "20261203150000_duplicate_match_preserved_summaries.sql",
+            "20261203190000_fit_rated_at.sql",
         ]
         self.assertEqual(actual, expected + later_migrations)
         versions = [name.split("_", 1)[0] for name in actual]
