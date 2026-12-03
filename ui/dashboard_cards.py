@@ -30,6 +30,7 @@ from matching.job_metadata_overrides import (
     reset_job_metadata_override,
     save_job_metadata_override,
 )
+from matching.posting_language import is_non_english, language_label
 
 from .dashboard_bulk import (
     _retry_pending_jobs,
@@ -315,6 +316,8 @@ def _render_job(
         if job.source:
             metadata.append(escape(job.source))
         st.markdown(f"<div class='job-meta'>{'<br>'.join(metadata)}</div>", unsafe_allow_html=True)
+        if is_non_english(job.posting_language):
+            st.markdown(f"<div class='jd-language-note'>{escape(language_label(job.posting_language))}</div>", unsafe_allow_html=True)
         if (user_id, job.id) in st.session_state.get("preference_override_tasks", {}):
             st.caption("Saving this listing preference and refreshing its summary…")
         if job.duplicate_review_status == "pending":

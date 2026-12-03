@@ -1220,6 +1220,47 @@ def test_card_shortens_long_country_lists_and_keeps_the_full_list_on_hover(monke
     assert "title='AT, DE, CH, NL, BE, LU, FR, &lt;IT&gt; · Full Remote'" in meta
     assert "<IT>" not in meta
 
+@pytest.mark.parametrize(("posting_language", "note"), [
+    ("german", "Job description in German, not English"),
+    ("non_english", "Job description is not in English"),
+    ("english", None),
+    ("unknown", None),
+])
+def test_card_notes_a_job_description_that_is_not_in_english(monkeypatch, posting_language, note):
+    html = []
+    context = nullcontext()
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
+        session_state={},
+        container=lambda **_: context,
+        empty=lambda: SimpleNamespace(container=lambda: context),
+        checkbox=lambda *args, **kwargs: False,
+        columns=lambda sizes, **_: [context for _ in range(sizes)] if isinstance(sizes, int) else [context for _ in sizes],
+        markdown=lambda value, *_args, **_kwargs: html.append(value),
+        subheader=lambda *_args, **_kwargs: None,
+        link_button=lambda *_args, **_kwargs: None,
+        button=lambda *_args, **_kwargs: False,
+        caption=lambda *_: None,
+    ))
+    row = DashboardJob(
+        id=13, source="manual", company="Acme", title="Security Lead", location="Berlin",
+        remote_scope=None, source_url="https://example.test/job/13", application_url=None,
+        availability_status="active", verification_status="verified", review_status="new",
+        posted_at=None, first_seen_at=None, last_seen_at=None, fit_score=None, fit_assessment_id=None,
+        fit_fingerprint="f" * 64, description="Complete JD", description_kind="full", is_manual=True,
+        posting_language=posting_language,
+    )
+    from ui.dashboard_cards import _render_job
+    getattr(_render_job, "__wrapped__", _render_job)(
+        row, object(), user_id="user-1", cv_version_id=3, active_profile_id=7, storage_bucket="private",
+    )
+
+    notes = [value for value in html if "jd-language-note" in value]
+    if note is None:
+        assert notes == []
+    else:
+        assert notes == [f"<div class='jd-language-note'>{note}</div>"]
+
+
 def test_section_selection_keeps_select_all_without_individual_listing_dropdown(monkeypatch):
     calls = []
     patch_dashboard(monkeypatch, "st", SimpleNamespace(
