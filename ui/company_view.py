@@ -11,7 +11,7 @@ import streamlit as st
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
 
-from .dashboard_data import DashboardJob, _is_preference_mismatch, sort_dashboard_jobs
+from .dashboard_data import DashboardJob, _is_preference_mismatch, compact_location, sort_dashboard_jobs
 from .errors import user_facing_error
 
 # Mirrors LEGAL_SUFFIXES in tools/company_registry.ts.
@@ -135,7 +135,7 @@ def _rows(jobs: list[DashboardJob]) -> list[dict]:
         "Role": job.title,
         "Listed as": job.company,
         "Fit": job.fit_score,
-        "Location": job.location or job.remote_scope or "",
+        "Location": compact_location(job.location or job.remote_scope),
         "Status date": _status_date(job),
         "First seen": str(job.first_seen_at or "")[:10],
         "Listing": job.application_url or job.source_url or None,

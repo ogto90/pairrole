@@ -1187,6 +1187,39 @@ def test_rendering_ready_to_rate_job_does_not_invoke_fit(monkeypatch):
     assert card_selection["label_visibility"] == "collapsed"
 
 
+def test_card_shortens_long_country_lists_and_keeps_the_full_list_on_hover(monkeypatch):
+    html = []
+    context = nullcontext()
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
+        session_state={},
+        container=lambda **_: context,
+        empty=lambda: SimpleNamespace(container=lambda: context),
+        checkbox=lambda *args, **kwargs: False,
+        columns=lambda sizes, **_: [context for _ in range(sizes)] if isinstance(sizes, int) else [context for _ in sizes],
+        markdown=lambda value, *_args, **_kwargs: html.append(value),
+        subheader=lambda *_args, **_kwargs: None,
+        link_button=lambda *_args, **_kwargs: None,
+        button=lambda *_args, **_kwargs: False,
+        caption=lambda *_: None,
+    ))
+    countries = ", ".join(["AT", "DE", "CH", "NL", "BE", "LU", "FR", "<IT>"])
+    row = DashboardJob(
+        id=12, source="manual", company="Acme", title="Security Lead", location=countries,
+        remote_scope="Full Remote", source_url="https://example.test/job/12", application_url=None,
+        availability_status="active", verification_status="verified", review_status="new",
+        posted_at=None, first_seen_at=None, last_seen_at=None, fit_score=None, fit_assessment_id=None,
+        fit_fingerprint="f" * 64, description="Complete JD", description_kind="full", is_manual=True,
+    )
+    from ui.dashboard_cards import _render_job
+    getattr(_render_job, "__wrapped__", _render_job)(
+        row, object(), user_id="user-1", cv_version_id=3, active_profile_id=7, storage_bucket="private",
+    )
+
+    meta = next(value for value in html if "job-meta" in value)
+    assert "AT, DE, CH, NL, BE +3 more · Full Remote</span>" in meta
+    assert "title='AT, DE, CH, NL, BE, LU, FR, &lt;IT&gt; · Full Remote'" in meta
+    assert "<IT>" not in meta
+
 def test_section_selection_keeps_select_all_without_individual_listing_dropdown(monkeypatch):
     calls = []
     patch_dashboard(monkeypatch, "st", SimpleNamespace(
