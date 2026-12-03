@@ -67,3 +67,17 @@ def test_score_only_cache_row_can_be_enriched_without_creating_a_duplicate():
     assert updated["strengths"] == PAYLOAD["strengths"]
     assert updated["gaps"] == PAYLOAD["gaps"]
     assert len(client.rows) == 1
+
+
+def test_replace_overwrites_the_existing_result_in_place():
+    client = FakeClient()
+    first, _ = persist_fit(client, PAYLOAD)
+    fresh = {**PAYLOAD, "fit_score": 55, "strengths": ["New strength"], "gaps": ["New gap"]}
+    replaced, created = persist_fit(client, fresh, replace=True)
+    assert created is False
+    assert replaced["id"] == first["id"]
+    assert (replaced["fit_score"], replaced["strengths"], replaced["gaps"]) == (55, ["New strength"], ["New gap"])
+    assert len(client.rows) == 1
+    # Without replace, the saved result is reused unchanged.
+    reused, _ = persist_fit(client, PAYLOAD)
+    assert reused["fit_score"] == 55

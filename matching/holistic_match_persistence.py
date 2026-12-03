@@ -54,9 +54,14 @@ def get_by_fingerprint(
 
 
 def persist_fit(
-    client: SupabaseRestClient, payload: FitCacheRecord | dict[str, Any]
+    client: SupabaseRestClient, payload: FitCacheRecord | dict[str, Any], *, replace: bool = False
 ) -> tuple[dict[str, Any], bool]:
-    """Validate, look up before insert, and return ``(row, created)``."""
+    """Validate, look up before insert, and return ``(row, created)``.
+
+    There is one row per evaluation fingerprint. ``replace`` overwrites that
+    row's result with a fresh evaluation (an explicit re-rate); otherwise an
+    existing row is reused.
+    """
 
     record = payload if isinstance(payload, FitCacheRecord) else FitCacheRecord.model_validate(payload)
     data = record.model_dump(mode="json")
@@ -65,6 +70,21 @@ def persist_fit(
         user_id=record.user_id,
         evaluation_fingerprint=record.evaluation_fingerprint,
     )
+    if existing is not None and replace:
+        rows = client.json_request(
+            "PATCH",
+            "/rest/v1/job_match_assessments?" + urlencode({
+                "id": f"eq.{existing['id']}", "user_id": f"eq.{record.user_id}",
+            }),
+            {
+                "fit_score": record.fit_score, "strengths": record.strengths, "gaps": record.gaps,
+                "job_snapshot": record.job_snapshot, "model": record.model,
+            },
+            prefer="return=representation",
+        )
+        if not isinstance(rows, list) or len(rows) != 1:
+            raise PersistenceError("Expected one replaced Fit cache row.")
+        return rows[0], False
     if existing is not None:
         existing_strengths = existing.get("strengths") or []
         existing_gaps = existing.get("gaps") or []

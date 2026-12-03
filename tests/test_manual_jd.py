@@ -122,7 +122,7 @@ class FakeManualClient:
             if self.fail_insert:
                 raise RuntimeError("insert failed")
             return [{"id": 20, **payload}]
-        if method == "PATCH" and path == "/rest/v1/job_match_assessments?id=eq.20":
+        if method == "PATCH" and path.startswith("/rest/v1/job_match_assessments?id=eq.20"):
             return [{"id": 20, **payload}]
         raise AssertionError((method, path))
 
@@ -361,6 +361,35 @@ def test_manual_jd_cache_hit_skips_ai_and_reuses_score():
     assert result["cache_hit"] is True
     assert result["created"] is False
     assert ai.calls == 0
+
+
+def test_rerate_skips_the_cache_and_replaces_the_saved_result():
+    client = FakeManualClient(cached={
+        "id": 20,
+        "fit_score": 81,
+        "strengths": ["Existing strength"],
+        "gaps": ["Existing gap"],
+    })
+    ai = FakeAI(score=58)
+    result = rate_job_with_manual_jd(
+        client,
+        user_id="user-1",
+        cv_version_id=2,
+        candidate_profile_id=7,
+        job_id=8,
+        jd_text=VALID_JD,
+        ai_client=ai,
+        refresh=True,
+    )
+    assert ai.calls == 1
+    assert result["fit_score"] == 58 and result["fit_assessment_id"] == 20
+    assert result["cache_hit"] is False and result["created"] is False
+    method, path, payload = client.writes[-1]
+    assert method == "PATCH"
+    assert "id=eq.20" in path and "user_id=eq.user-1" in path
+    assert payload["fit_score"] == 58
+    assert payload["gaps"] == ["Limited evidence for one role-specific requirement"]
+    assert not any(write[0] == "POST" and write[1] == "/rest/v1/job_match_assessments" for write in client.writes)
 
 
 def test_score_only_cache_hit_skips_ai_without_explanation_fields():
