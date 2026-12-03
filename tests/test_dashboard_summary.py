@@ -94,10 +94,10 @@ def test_summary_is_compact_and_preserves_python_eligibility_decision():
 
 
 def test_summary_keeps_the_description_language_without_the_description():
-    job = replace(_job(1), posting_language="german")
+    job = replace(_job(1), posting_language="non_english")
     summary = compact_job_summary(job, active_profile_id=22)
 
-    assert summary["posting_language"] == "german"
+    assert summary["posting_language"] == "non_english"
     assert "description" not in summary
 
 

@@ -1,6 +1,6 @@
 import pytest
 
-from matching.posting_language import description_language, is_non_english, language_label
+from matching.posting_language import description_language
 
 ENGLISH = (
     "We are looking for a security engineer to join our team. You will work with the platform team "
@@ -27,24 +27,16 @@ RUSSIAN = " ".join(["Наш клиент ищет руководителя ко�
 
 @pytest.mark.parametrize(("text", "language"), [
     (ENGLISH, "english"),
-    (GERMAN, "german"),
-    (PORTUGUESE, "portuguese"),
+    (GERMAN, "non_english"),
+    (PORTUGUESE, "non_english"),
     (RUSSIAN, "non_english"),
-    (f"<p>{GERMAN}</p>", "german"),
+    (f"<p>{GERMAN}</p>", "non_english"),
     ("Kurze Beschreibung auf Deutsch.", "unknown"),
     (None, "unknown"),
     # A German note in an English description does not make it German.
     (ENGLISH + " Deutschkenntnisse sind ein Plus.", "english"),
-    # Half and half is not confidently either.
-    (ENGLISH + " " + GERMAN, "unknown"),
+    # Half English is readable, so no note.
+    (ENGLISH + " " + GERMAN, "english"),
 ])
 def test_description_language(text, language):
     assert description_language(text) == language
-
-
-def test_only_identified_non_english_descriptions_get_a_note():
-    assert [value for value in ("english", "unknown", "", "german", "non_english") if is_non_english(value)] == [
-        "german", "non_english",
-    ]
-    assert language_label("german") == "Job description in German, not English"
-    assert language_label("non_english") == "Job description is not in English"
