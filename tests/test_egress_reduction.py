@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
-import ui.dashboard as dashboard
+import ui.dashboard_context as dashboard_context
+from tests.dashboard_patching import patch_dashboard
 
 
 def test_rebuild_profile_cache_reuses_revision_and_isolates_user_and_project(monkeypatch):
@@ -10,11 +11,11 @@ def test_rebuild_profile_cache_reuses_revision_and_isolates_user_and_project(mon
         reads.append((client.base_url, user))
         return SimpleNamespace(user_id=user, id=12, storage_bucket='cv'), 13, None, None
 
-    monkeypatch.setattr(dashboard, '_load_dashboard_profile_context', load)
+    patch_dashboard(monkeypatch, "_load_dashboard_profile_context", load)
     cache = {}
     client = SimpleNamespace(base_url='https://one.example')
     def read(user='user-a', revision=1):
-        return dashboard._load_dashboard_context_rows(
+        return dashboard_context._load_dashboard_context_rows(
             client, user, job_ids=set(), ui_state={}, summary_only=True,
             profile_cache=cache, profile_revision=revision,
         )
@@ -49,7 +50,7 @@ def test_assessment_lists_exclude_details_and_detail_read_is_scoped():
             return [{'id': 12, 'job_id': 7, 'fit_score': 80}]
 
     client = Client()
-    rows = dashboard._load_current_assessments(client, {'user_id': 'eq.owner'})
+    rows = dashboard_context._load_current_assessments(client, {'user_id': 'eq.owner'})
     assert rows[0]['fit_score'] == 80
     assert not {'strengths', 'gaps', 'job_snapshot'} & set(calls[0]['select'][0].split(','))
     result = load_assessment_detail(client, user_id='owner', job_id=7, assessment_id=12)

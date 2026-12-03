@@ -293,7 +293,7 @@ def build_dashboard_summaries(client: SupabaseRestClient, *, user_id: str,
                               target_job_id: int | None = None,
                               priority_job_ids: list[int] | None = None) -> dict[str, int]:
     """Build at most 50 summaries per DB round trip; safe to rerun after interruption."""
-    from ui.dashboard import _load_dashboard_context_rows
+    from ui.dashboard_context import _load_dashboard_context_rows
 
     sync_summary_algorithm_version(client)
 

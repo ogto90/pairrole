@@ -15,6 +15,7 @@ from matching.candidate_profile_persistence import PersistenceError, SupabaseRes
 from matching.job_metadata_overrides import get_job_metadata_override, resolve_effective_job_metadata
 from matching.tailored_cv import TailoredCVError, compile_latex
 from matching.tailored_cv_diff import CVDiff, CVTextUnit, compare_cv_sources
+from ui.css import inject_css
 
 from .dashboard_data import job_pdf_filename
 
@@ -297,13 +298,7 @@ def render_cv_diff(client: SupabaseRestClient, user_id: str | None = None) -> No
     )
     page_summary = _change_summary(presented_changes)
     st.caption(f"{diff.changed_sections} sections changed" + (f" · {page_summary}" if page_summary else ""))
-    st.markdown(
-        "<style>"
-        ".stApp{background:#0f1117;color:#f3f4f6}.block-container{max-width:1180px;padding-top:1.5rem}"
-        ".diff-context,.diff-unit-kind,.diff-side-label,.diff-section-summary{color:#a8afbd;font-size:.8rem}.diff-section-heading{display:flex;align-items:center;gap:.7rem;margin-top:1.2rem}.diff-section-heading h3{margin:0;color:#f3f4f6}.diff-section-summary{margin:.15rem 0 .65rem}.diff-state{font-size:.65rem;font-weight:800;letter-spacing:.08em}.diff-change-card{background:#181b24;border:1px solid #2b3040;border-radius:10px;padding:.7rem .8rem;margin:.4rem 0}.diff-change-moved{border-left:3px solid #6c5ce7}.diff-change-added{border-left:3px solid #55cfa3}.diff-change-removed{border-left:3px solid #c97886}.diff-change-modified{border-left:3px solid #8d80ef}.diff-change-moved .diff-state{color:#afa7ff}.diff-change-added .diff-state{color:#70dfb4}.diff-change-removed .diff-state{color:#e49aa5}.diff-change-modified .diff-state{color:#afa7ff}.diff-position{color:#727b8c;font-size:.75rem;margin-top:.45rem}.diff-unit{background:#181b24;border:1px solid #2b3040;border-radius:10px;padding:.75rem;margin:.45rem 0;min-height:4.5rem}.diff-unit-text{color:#f3f4f6;line-height:1.45}.diff-added{background:rgba(46,190,125,.25);color:#8ff0c1;padding:0 .12rem}.diff-removed{background:rgba(230,85,101,.22);color:#ffacb4;text-decoration:line-through;padding:0 .12rem}.diff-empty{border:1px dashed #2b3040;border-radius:10px;color:#727b8c;padding:1.2rem;margin:.45rem 0}.diff-link{display:inline-flex;align-items:center;justify-content:center;width:1.8rem;height:1.8rem;border:1px solid #343a4a;border-radius:8px;color:#d6d9e0;text-decoration:none;background:#242936;font-size:1rem}.diff-link:hover{background:#303746;color:white}"
-        "</style>",
-        unsafe_allow_html=True,
-    )
+    inject_css("cv_diff.css")
     controls = st.columns([1.3, 1.7, 1.7])
     with controls[0]:
         view = st.radio("View", ["Changes only", "Full CV"], horizontal=True, label_visibility="collapsed")

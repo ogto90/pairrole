@@ -5,7 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 import ui.dashboard as dashboard
+import ui.dashboard_context as dashboard_context
+import ui.dashboard_cv as dashboard_cv
 from matching.tailored_cv import TailoredCVError
+from tests.dashboard_patching import patch_dashboard
 from tests.test_dashboard_actions import _dashboard_job
 
 
@@ -19,8 +22,8 @@ def setup(monkeypatch):
         submitted.append((future, fn, args, kwargs))
         return future
 
-    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state, error=lambda text: None))
-    monkeypatch.setattr(dashboard, "_CV_EXECUTOR", SimpleNamespace(submit=submit))
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state, error=lambda text: None))
+    patch_dashboard(monkeypatch, "_CV_EXECUTOR", SimpleNamespace(submit=submit))
     job = replace(_dashboard_job(8, "Engineer"), fit_score=78, review_status="rated", description_kind="full", description="Full JD")
     return state, submitted, job
 
@@ -28,29 +31,29 @@ def setup(monkeypatch):
 def test_generation_submits_without_blocking_or_rerunning_and_deduplicates(setup):
     state, submitted, job = setup
     for _ in range(2):
-        dashboard._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
+        dashboard_cv._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
     assert len(submitted) == 1
     future, fn, _, kwargs = submitted[0]
     assert not future.done()
-    assert fn is dashboard.generate_or_reuse_tailored_cv
+    assert fn is dashboard_cv.generate_or_reuse_tailored_cv
     assert kwargs["candidate_profile_id"] == 7
-    assert dashboard._job_operation_busy(8)
-    assert not dashboard._job_operation_busy(9)
-    assert not dashboard._collect_cv_task("user-1", 8, "private")
+    assert dashboard_context._job_operation_busy(8)
+    assert not dashboard_context._job_operation_busy(9)
+    assert not dashboard_cv._collect_cv_task("user-1", 8, "private")
 
 
 def test_completion_patches_only_target_card_and_collects_once(setup):
     state, submitted, job = setup
     other = _dashboard_job(9, "Other")
     state["dashboard_jobs_snapshot_by_user"] = {"user-1": [job, other]}
-    dashboard._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
+    dashboard_cv._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
     submitted[0][0].set_result({"row": {"id": 42, "pdf_file_path": "user-1/tailored/8/cv.pdf", "tex_file_path": "user-1/tailored/8/cv.tex"}})
-    assert dashboard._collect_cv_task("user-1", 8, "private")
+    assert dashboard_cv._collect_cv_task("user-1", 8, "private")
     updated, unchanged = state["dashboard_jobs_snapshot_by_user"]["user-1"]
     assert updated.tailored_cv_id == 42
     assert unchanged is other
-    assert not dashboard._job_operation_busy(8)
-    assert not dashboard._collect_cv_task("user-1", 8, "private")
+    assert not dashboard_context._job_operation_busy(8)
+    assert not dashboard_cv._collect_cv_task("user-1", 8, "private")
 
 
 def test_completed_cv_keeps_snapshot_valid_and_does_not_request_another_refresh(setup, monkeypatch):
@@ -59,34 +62,34 @@ def test_completed_cv_keeps_snapshot_valid_and_does_not_request_another_refresh(
     state, submitted, job = setup
     other = _dashboard_job(9, "Other")
     context = ([job, other], 7, "user-1", 2, "private")
-    dashboard.save_dashboard_context_snapshot("user-1", context, change_cursor="2026-10-08T00:00:00Z")
+    dashboard_context.save_dashboard_context_snapshot("user-1", context, change_cursor="2026-10-08T00:00:00Z")
     revision = supabase_data_revision()
-    dashboard._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
+    dashboard_cv._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
     submitted[0][0].set_result({"row": {"id": 42, "pdf_file_path": "user-1/tailored/8/cv.pdf"}})
-    assert dashboard._collect_cv_task("user-1", 8, "private")
-    updated = dashboard.get_dashboard_context_snapshot("user-1")
+    assert dashboard_cv._collect_cv_task("user-1", 8, "private")
+    updated = dashboard_context.get_dashboard_context_snapshot("user-1")
     assert updated is not None and updated[0][1] is other
     assert state["dashboard_context_revision_by_user"]["user-1"] == revision
-    monkeypatch.setattr(dashboard, "_changed_job_ids_since", lambda *args: ({8}, False))
-    monkeypatch.setattr(dashboard, "_load_dashboard_context_rows", lambda *args, **kwargs: ([updated[0][0]], *updated[1:]))
+    patch_dashboard(monkeypatch, "_changed_job_ids_since", lambda *args: ({8}, False))
+    patch_dashboard(monkeypatch, "_load_dashboard_context_rows", lambda *args, **kwargs: ([updated[0][0]], *updated[1:]))
     client = SimpleNamespace(
         resolve_active_base_cv=lambda user: SimpleNamespace(id=2),
         list_profiles=lambda *args: [{"id": 7, "is_active": True}],
     )
-    assert dashboard.sync_dashboard_context(client, "user-1") == 0
-    assert dashboard.get_dashboard_context_snapshot("user-1")[0][1] is other
+    assert dashboard_context.sync_dashboard_context(client, "user-1") == 0
+    assert dashboard_context.get_dashboard_context_snapshot("user-1")[0][1] is other
 
 
 def test_failure_preserves_existing_cv_and_allows_retry(setup):
     state, submitted, job = setup
     job = replace(job, tailored_cv_id=4, tailored_pdf_path="old.pdf")
     state["dashboard_jobs_snapshot_by_user"] = {"user-1": [job]}
-    dashboard._generate_cv(job, object(), "user-1", 2, 7, "private", force=True)
+    dashboard_cv._generate_cv(job, object(), "user-1", 2, 7, "private", force=True)
     submitted[0][0].set_exception(TailoredCVError("Compilation failed"))
-    assert not dashboard._collect_cv_task("user-1", 8, "private")
+    assert not dashboard_cv._collect_cv_task("user-1", 8, "private")
     assert state["dashboard_jobs_snapshot_by_user"]["user-1"][0] is job
     assert state["tailored_cv_errors"][("user-1", 8)] == "Compilation failed"
-    dashboard._generate_cv(job, object(), "user-1", 2, 7, "private", force=True)
+    dashboard_cv._generate_cv(job, object(), "user-1", 2, 7, "private", force=True)
     assert len(submitted) == 2
     assert not state["tailored_cv_errors"]
 
@@ -94,9 +97,9 @@ def test_failure_preserves_existing_cv_and_allows_retry(setup):
 def test_different_cards_can_generate_independently(setup):
     _, submitted, job = setup
     for job_id in (8, 9):
-        dashboard._generate_cv(replace(job, id=job_id), object(), "user-1", 2, 7, "private", force=False)
+        dashboard_cv._generate_cv(replace(job, id=job_id), object(), "user-1", 2, 7, "private", force=False)
     assert len(submitted) == 2
-    assert dashboard._job_operation_busy(8) and dashboard._job_operation_busy(9)
+    assert dashboard_context._job_operation_busy(8) and dashboard_context._job_operation_busy(9)
 
 
 def test_poll_notifies_once_and_reloads_apply_eligibility(setup, monkeypatch):
@@ -110,10 +113,10 @@ def test_poll_notifies_once_and_reloads_apply_eligibility(setup, monkeypatch):
 
     dashboard.st.toast = notifications.append
     dashboard.st.rerun = lambda: (reruns.append(True), (_ for _ in ()).throw(AppRerun()))
-    monkeypatch.setattr(dashboard, "_render_cv_actions", lambda *args: renders.append(args[0].id))
-    dashboard._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
+    patch_dashboard(monkeypatch, "_render_cv_actions", lambda *args: renders.append(args[0].id))
+    dashboard_cv._generate_cv(job, object(), "user-1", 2, 7, "private", force=False)
     submitted[0][0].set_result({"row": {"id": 42, "pdf_file_path": "user-1/tailored/8/cv.pdf"}})
-    poll = dashboard._poll_cv_controls.__wrapped__
+    poll = dashboard_cv._poll_cv_controls.__wrapped__
     with pytest.raises(AppRerun):
         poll(job, object(), "user-1", 2, 7, "private")
     assert len(notifications) == 1
@@ -133,9 +136,9 @@ def test_ready_download_is_read_only_on_click_and_keeps_existing_actions(setup, 
     dashboard.st.download_button = lambda *args, **kwargs: downloads.append(kwargs)
     dashboard.st.button = lambda label, **kwargs: buttons.append(label)
     dashboard.st.link_button = lambda label, *args, **kwargs: buttons.append(label)
-    monkeypatch.setattr(dashboard, "_download_tailored_pdf_cached", lambda *args: reads.append(args) or b"%PDF-fake")
+    patch_dashboard(monkeypatch, "_download_tailored_pdf_cached", lambda *args: reads.append(args) or b"%PDF-fake")
     for _ in range(2):
-        dashboard._render_cv_actions(job, object(), "user-1", 2, 7, "private")
+        dashboard_cv._render_cv_actions(job, object(), "user-1", 2, 7, "private")
     assert reads == []  # rendering cards must not download PDFs
     assert all(callable(item["data"]) and item["on_click"] == "ignore" for item in downloads)
     assert downloads[0]["data"]() == b"%PDF-fake"
@@ -151,12 +154,12 @@ def test_streamlit_generate_click_only_reruns_cv_fragment(monkeypatch):
         future = Future()
         submitted.append(future)
         return future
-    monkeypatch.setattr(dashboard, "_CV_EXECUTOR", SimpleNamespace(submit=submit))
+    patch_dashboard(monkeypatch, "_CV_EXECUTOR", SimpleNamespace(submit=submit))
     app = AppTest.from_string('''
 import streamlit as st
 from dataclasses import replace
 from tests.test_dashboard_actions import _dashboard_job
-from ui.dashboard import _render_cv_controls
+from ui.dashboard_cv import _render_cv_controls
 st.session_state["page_runs"] = st.session_state.get("page_runs", 0) + 1
 job = replace(_dashboard_job(8, "Engineer"), fit_score=78, review_status="rated", description_kind="full", description="Full JD")
 _render_cv_controls(job, object(), "user-1", 2, 7, "private")

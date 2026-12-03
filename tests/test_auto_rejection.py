@@ -6,6 +6,7 @@ from urllib.parse import parse_qs
 
 import pytest
 
+import ui.dashboard_lifecycle as dashboard_lifecycle
 from matching.application_lifecycle import (
     AUTO_REJECT_AFTER_DAYS,
     can_transition,
@@ -13,6 +14,7 @@ from matching.application_lifecycle import (
     stage_before_rejection,
 )
 from matching.candidate_profile_persistence import PersistenceError
+from tests.dashboard_patching import patch_dashboard
 
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 
@@ -64,7 +66,7 @@ class ApplicationsClient:
 def session(monkeypatch):
     state = {}
     reruns = []
-    monkeypatch.setattr("ui.dashboard.st", SimpleNamespace(
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(
         session_state=state, rerun=lambda **kwargs: reruns.append(kwargs),
     ))
     return SimpleNamespace(state=state, reruns=reruns)
@@ -108,7 +110,7 @@ def test_only_rejected_applications_can_be_undone():
 # --- sweep -----------------------------------------------------------------
 
 def test_sweep_rejects_only_stale_applied_rows():
-    from ui.dashboard import auto_reject_stale_applications
+    from ui.dashboard_lifecycle import auto_reject_stale_applications
 
     client = ApplicationsClient([
         {"id": 1, "job_id": 11, "status": "applied", "applied_at": _days_ago(45), "status_changed_at": _days_ago(45)},
@@ -129,7 +131,7 @@ def test_sweep_rejects_only_stale_applied_rows():
 
 
 def test_sweep_never_overwrites_a_status_set_meanwhile():
-    from ui.dashboard import auto_reject_stale_applications
+    from ui.dashboard_lifecycle import auto_reject_stale_applications
 
     client = ApplicationsClient([
         {"id": 1, "job_id": 11, "status": "applied", "applied_at": _days_ago(45)},
@@ -153,7 +155,7 @@ def test_sweep_never_overwrites_a_status_set_meanwhile():
     ({"applied_at": _days_ago(45), "interview_at": _days_ago(10)}, "interview"),
 ])
 def test_undo_rejection_returns_to_the_previous_stage(session, dates, expected):
-    from ui.dashboard import transition_job_lifecycle
+    from ui.dashboard_lifecycle import transition_job_lifecycle
 
     client = ApplicationsClient([{
         "id": 1, "job_id": 11, "status": "rejected", "rejected_at": _days_ago(1), **dates,
@@ -170,7 +172,10 @@ def test_undo_rejection_returns_to_the_previous_stage(session, dates, expected):
 
 
 def test_undone_auto_rejection_then_interview_is_never_auto_rejected_again(session):
-    from ui.dashboard import auto_reject_stale_applications, transition_job_lifecycle
+    from ui.dashboard_lifecycle import (
+        auto_reject_stale_applications,
+        transition_job_lifecycle,
+    )
 
     client = ApplicationsClient([
         {"id": 1, "job_id": 11, "status": "applied", "applied_at": _days_ago(45), "status_changed_at": _days_ago(45)},
@@ -192,7 +197,7 @@ def test_undone_auto_rejection_then_interview_is_never_auto_rejected_again(sessi
     ({"status": "withdrawn", "applied_at": _days_ago(3)}, "Only a rejected application"),
 ])
 def test_undo_rejection_refuses_without_writing(session, row, message):
-    from ui.dashboard import transition_job_lifecycle
+    from ui.dashboard_lifecycle import transition_job_lifecycle
 
     client = ApplicationsClient([{"id": 1, "job_id": 11, **row}])
     with pytest.raises(PersistenceError, match=message):
@@ -207,44 +212,42 @@ def test_check_runs_hourly_and_leaves_a_notice(session, monkeypatch):
 
     calls = []
     invalidations = []
-    monkeypatch.setattr(dashboard, "auto_reject_stale_applications",
+    patch_dashboard(monkeypatch, "auto_reject_stale_applications",
                         lambda client, *, user_id: calls.append(user_id) or [11, 12])
-    monkeypatch.setattr(dashboard, "invalidate_supabase_read_cache", lambda: invalidations.append(1))
+    patch_dashboard(monkeypatch, "invalidate_supabase_read_cache", lambda: invalidations.append(1))
     clock = iter([1000.0, 2000.0, 5000.0, 5000.0])  # set; check; check; set
     monkeypatch.setattr(dashboard.time, "monotonic", lambda: next(clock))
 
-    dashboard.run_auto_rejection_check(object(), user_id="u1")
-    dashboard.run_auto_rejection_check(object(), user_id="u1")  # 1000 s later: skipped
+    dashboard_lifecycle.run_auto_rejection_check(object(), user_id="u1")
+    dashboard_lifecycle.run_auto_rejection_check(object(), user_id="u1")  # 1000 s later: skipped
     assert calls == ["u1"] and invalidations == [1]
     assert session.state["auto_rejected_flash"] == 2
     overrides = session.state["dashboard_lifecycle_overrides"]["u1"]
     assert {job_id: o["application_status"] for job_id, o in overrides.items()} == {11: "rejected", 12: "rejected"}
 
-    dashboard.run_auto_rejection_check(object(), user_id="u1")  # 4000 s after the first: runs
+    dashboard_lifecycle.run_auto_rejection_check(object(), user_id="u1")  # 4000 s after the first: runs
     assert calls == ["u1", "u1"]
     assert session.state["auto_rejected_flash"] == 4
 
 
 def test_failed_check_is_quiet_and_retried_next_hour(session, monkeypatch):
-    import ui.dashboard as dashboard
 
     def fail(client, *, user_id):
         raise PersistenceError("offline")
 
-    monkeypatch.setattr(dashboard, "auto_reject_stale_applications", fail)
-    dashboard.run_auto_rejection_check(object(), user_id="u1")
+    patch_dashboard(monkeypatch, "auto_reject_stale_applications", fail)
+    dashboard_lifecycle.run_auto_rejection_check(object(), user_id="u1")
     assert "auto_rejected_flash" not in session.state
     assert "auto_reject_checked_at" in session.state
 
 
 def test_show_closed_switches_page_with_a_full_rerun(session):
-    import ui.dashboard as dashboard
 
-    dashboard._open_closed_applications()
+    dashboard_lifecycle._open_closed_applications()
     assert session.state["_pending_app_page"] == "Applications"
     assert session.state["application_stage_filter"] == "Closed"
 
-    dashboard._honor_app_rerun_request()
+    dashboard_lifecycle._honor_app_rerun_request()
     assert session.reruns == [{"scope": "app"}]
-    dashboard._honor_app_rerun_request()
+    dashboard_lifecycle._honor_app_rerun_request()
     assert session.reruns == [{"scope": "app"}]

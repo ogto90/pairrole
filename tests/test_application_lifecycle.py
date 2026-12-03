@@ -12,7 +12,6 @@ from matching.application_lifecycle import (
     workflow_timestamp_column,
 )
 from matching.candidate_profile_persistence import PersistenceError
-from ui.dashboard import transition_job_lifecycle
 from ui.dashboard_data import (
     DashboardJob,
     can_apply_job,
@@ -22,6 +21,7 @@ from ui.dashboard_data import (
     group_application_jobs,
     group_dashboard_jobs,
 )
+from ui.dashboard_lifecycle import transition_job_lifecycle
 
 
 def _job(state="rated", *, score=78, description="Full JD"):

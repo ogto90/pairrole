@@ -64,7 +64,7 @@ def test_attention_items_are_empty_when_nothing_needs_action():
 def test_dashboard_context_snapshot_is_per_user_and_refresh_clears_it(monkeypatch):
     import streamlit as st
 
-    from ui.dashboard import (
+    from ui.dashboard_context import (
         get_dashboard_context_snapshot,
         get_dashboard_jobs_snapshot,
         refresh_dashboard_data,
@@ -90,7 +90,7 @@ def test_dashboard_context_snapshot_is_per_user_and_refresh_clears_it(monkeypatc
 def test_lifecycle_card_update_updates_applications_snapshot(monkeypatch):
     import streamlit as st
 
-    from ui.dashboard import (
+    from ui.dashboard_context import (
         _record_dashboard_lifecycle_override,
         get_dashboard_context_snapshot,
         save_dashboard_context_snapshot,

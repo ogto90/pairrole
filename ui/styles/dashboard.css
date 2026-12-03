@@ -1,0 +1,375 @@
+.stApp {
+    background: #0f1117;
+    color: #f3f4f6;
+}
+.block-container {
+    max-width: 1440px;
+    padding-top: 1.4rem;
+    padding-bottom: 2.5rem;
+}
+h1, h2, h3, p, label, [data-testid="stCaptionContainer"] {
+    color: #f3f4f6;
+}
+h1 {
+    letter-spacing: -0.02em;
+    margin-bottom: 0.35rem;
+}
+@keyframes dashboardNoticeDrop {
+    from { opacity: 0; transform: translateY(-10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.st-key-batch-refresh-notice {
+    background: #202431;
+    border: 1px solid #343a4a;
+    border-left: 3px solid #6c5ce7;
+    border-radius: 10px;
+    padding: 0.4rem 0.65rem;
+    animation: dashboardNoticeDrop 220ms ease-out;
+}
+.st-key-batch-refresh-notice [data-testid="stCaptionContainer"] {
+    margin: 0;
+}
+hr {
+    border-color: #2b3040;
+}
+[data-testid="stTextInput"] input,
+[data-testid="stSelectbox"] [data-baseweb="select"] > div,
+[data-testid="stTextArea"] textarea {
+    background: #181b24;
+    border: 1px solid #2b3040;
+    border-radius: 8px;
+    color: #f3f4f6;
+}
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stTextArea"] textarea::placeholder {
+    color: #727b8c;
+    opacity: 1;
+}
+[data-testid="stSelectbox"] [data-baseweb="select"] svg {
+    color: #a8afbd;
+}
+[data-baseweb="popover"] {
+    background: #181b24;
+    border: 1px solid #2b3040;
+}
+[role="option"] {
+    background: #181b24;
+    color: #f3f4f6;
+}
+[role="option"]:hover {
+    background: #202431;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #181b24;
+    border: 1px solid #2b3040;
+    border-radius: 8px;
+    min-height: 0;
+    padding: 0.35rem;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16);
+    transition: background 120ms ease, border-color 120ms ease;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+    background: #1b1f29;
+    border-color: #454c5d;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] h3 {
+    font-size: 1.22rem;
+    line-height: 1.3;
+    margin: 0.15rem 0 0.2rem;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.fit-badge {
+    background: #6257e5;
+    border-radius: 9px;
+    color: white;
+    min-width: 66px;
+    padding: 0.35rem 0.45rem 0.4rem;
+    text-align: center;
+}
+.fit-badge-label {
+    display: block;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    opacity: 0.9;
+}
+.fit-badge-score {
+    display: block;
+    font-size: 1.85rem;
+    font-weight: 800;
+    line-height: 1.05;
+}
+.fit-badge-muted {
+    background: #242936;
+    color: #a8afbd;
+    font-size: 0.68rem;
+    letter-spacing: 0.04em;
+    padding: 0.85rem 0.35rem;
+}
+.job-meta {
+    color: #b6bdca;
+    font-size: 0.86rem;
+    line-height: 1.55;
+    padding: 0.3rem 0 0.7rem;
+}
+.job-company {
+    color: #e1e5ed;
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin-bottom: 0.4rem;
+}
+/* Card title/company row: the text takes all the space left of the
+   edit/reset icons and wraps between words; icons keep their size and
+   stay on the right. */
+div[class*="st-key-metadata-row-"] > div {
+    flex: 0 0 auto;
+}
+div[class*="st-key-metadata-row-"] > div:first-child {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto !important;
+}
+/* Streamlit's word-break: break-word splits words at any letter
+   ("Securit/y", "Hit/achi"); break inside a word only if it can't fit. */
+div[class*="st-key-metadata-row-"] h3,
+div[class*="st-key-metadata-row-"] p {
+    word-break: normal !important;
+    overflow-wrap: break-word !important;
+    hyphens: auto;
+}
+/* In narrow card columns, full-size titles can't fit long words. */
+@media (max-width: 1300px) {
+    div[class*="st-key-metadata-row-"] h3 {
+        font-size: 1.3rem;
+    }
+}
+/* Tertiary buttons are fixed at 1.8rem for the icon buttons (see
+   ".stButton [data-testid=stBaseButton-tertiary]"); size the company
+   name to its text instead, wrapping within the space left. */
+div[class*="st-key-company-link-"] div,
+div[class*="st-key-company-link-"] span,
+div[class*="st-key-company-link-"] .stButton [data-testid="stBaseButton-tertiary"] {
+    width: max-content !important;
+    max-width: 100% !important;
+}
+div[class*="st-key-company-link-"] button {
+    min-height: 0;
+    padding: 0;
+    text-align: left;
+    justify-content: flex-start;
+}
+div[class*="st-key-company-link-"] button div,
+div[class*="st-key-company-link-"] button p {
+    color: #e1e5ed;
+    font-size: 0.95rem;
+    font-weight: 600;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+}
+div[class*="st-key-company-link-"] button:hover p {
+    color: #a29bfe;
+    text-decoration: underline;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stMarkdownContainer"] {
+    font-size: 0.91rem;
+    line-height: 1.55;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stMarkdownContainer"] ul {
+    padding-left: 1.15rem;
+    margin-top: 0.25rem;
+    margin-bottom: 0.65rem;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stMarkdownContainer"] li {
+    padding-left: 0.12rem;
+    margin-bottom: 0.28rem;
+}
+.fit-reasons-label {
+    color: #8f98aa;
+    font-size: 0.64rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    margin-top: 0.35rem;
+}
+.job-status {
+    background: rgba(108, 92, 231, 0.15);
+    border-radius: 999px;
+    color: #afa7ff;
+    display: inline-block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 0.18rem 0.45rem;
+}
+[class*="st-key-job-status-row-"] [data-testid="stCheckbox"] {
+    transform: translateY(-0.5rem);
+}
+.gap-item-meter {
+    background: #2b3040;
+    border-radius: 4px;
+    height: 5px;
+    margin: 0.7rem 0 0.65rem;
+    overflow: hidden;
+}
+.gap-item-meter-fill {
+    background: #6c5ce7;
+    height: 100%;
+}
+.stLinkButton a {
+    background: #2d6cdf !important;
+    border: 1px solid #5c91f0 !important;
+    color: #ffffff !important;
+    min-height: 1.95rem;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.76rem;
+    font-weight: 650;
+}
+.stLinkButton a:hover {
+    background: #4380ef !important;
+    border-color: #8ab0ff !important;
+}
+.stButton button:not([data-testid="stBaseButton-tertiary"]) {
+    background: #343d50 !important;
+    border: 1px solid #66748d !important;
+    color: #ffffff !important;
+    min-height: 2.35rem;
+    padding: 0.4rem 0.8rem;
+    font-size: 0.8rem;
+    font-weight: 650;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
+    transition: background 120ms ease, border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+}
+.stButton button:not([data-testid="stBaseButton-tertiary"]):hover {
+    background: #46536b !important;
+    border-color: #95a4bd !important;
+    color: #ffffff !important;
+    box-shadow: 0 3px 9px rgba(0, 0, 0, 0.35);
+    transform: translateY(-1px);
+}
+.stButton button:focus-visible,
+.stLinkButton a:focus-visible {
+    outline: 2px solid #9b91ff;
+    outline-offset: 2px;
+}
+.stButton button:disabled {
+    background: #252a35 !important;
+    border-color: #414958 !important;
+    color: #8992a2 !important;
+    box-shadow: none;
+    transform: none;
+    opacity: 1;
+}
+.stButton button[data-testid="stBaseButton-primary"] {
+    background: #6257e5 !important;
+    border-color: #a49cff !important;
+    color: #ffffff !important;
+    box-shadow: 0 2px 8px rgba(98, 87, 229, 0.32);
+}
+.stButton button[data-testid="stBaseButton-primary"]:hover {
+    background: #766bf0 !important;
+    border-color: #c0baff !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-interview-"] button,
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-offer-"] button,
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-hired-"] button {
+    background: #1d5961 !important;
+    border-color: #4a9aa0 !important;
+    color: #ffffff !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-interview-"] button:hover,
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-offer-"] button:hover,
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-hired-"] button:hover {
+    background: #28737a !important;
+    border-color: #73c1c0 !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-rejected-"] button,
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-withdrawn-"] button {
+    background: #303440 !important;
+    border-color: #626a7a !important;
+    color: #e1e4eb !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-rejected-"] button:hover,
+div[data-testid="stVerticalBlockBorderWrapper"] [class*="st-key-lifecycle-withdrawn-"] button:hover {
+    background: #424857 !important;
+    border-color: #8590a3 !important;
+    color: #ffffff !important;
+}
+div[class*="st-key-archive-action"] .stButton button:not([data-testid="stBaseButton-tertiary"]) {
+    background: #55452b !important;
+    border-color: #9a7841 !important;
+    color: #fff2d6 !important;
+}
+div[class*="st-key-archive-action"] .stButton button:not([data-testid="stBaseButton-tertiary"]):hover {
+    background: #6b5533 !important;
+    border-color: #c39a53 !important;
+    color: #ffffff !important;
+}
+.stButton [data-testid="stBaseButton-tertiary"] {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color: #a8afbd !important;
+    min-height: 1.8rem !important;
+    width: 1.8rem !important;
+    padding: 0 !important;
+}
+.stButton [data-testid="stBaseButton-tertiary"] [data-testid="stIconMaterial"] {
+    font-size: 1.15rem !important;
+    visibility: visible !important;
+}
+.stButton [data-testid="stBaseButton-tertiary"]:hover {
+    background: #242936 !important;
+    color: #f3f4f6 !important;
+}
+.stButton button, .stLinkButton a {
+    border-radius: 8px;
+}
+.st-key-archive-pagination [data-testid="stCaptionContainer"] {
+    text-align: center;
+    margin-bottom: 0.35rem;
+}
+.st-key-archive-pagination [data-testid="stHorizontalBlock"] {
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+.st-key-archive-pagination [data-testid="column"] {
+    flex: 0 0 auto !important;
+    min-width: 2.55rem;
+    width: auto !important;
+}
+.st-key-archive-pagination .stButton button {
+    min-width: 2.55rem;
+    min-height: 2.35rem;
+    padding: 0.35rem 0.65rem;
+}
+@media (max-width: 640px) {
+    .st-key-archive-pagination [data-testid="stHorizontalBlock"] {
+        row-gap: 0.25rem;
+    }
+    .st-key-archive-pagination .stButton button {
+        min-width: 2.25rem;
+        padding-inline: 0.45rem;
+    }
+}
+.diff-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.8rem;
+    height: 1.8rem;
+    border: 1px solid #343a4a;
+    border-radius: 8px;
+    color: #d6d9e0;
+    text-decoration: none;
+    background: #242936;
+    font-size: 1rem;
+}
+.diff-link:hover {
+    background: #303746;
+    color: #ffffff;
+}

@@ -1,6 +1,8 @@
 import hashlib
 from dataclasses import replace
 
+import ui.dashboard_cards as dashboard_cards
+from tests.dashboard_patching import patch_dashboard
 from ui.dashboard_data import (
     DashboardJob,
     application_view_jobs,
@@ -846,7 +848,6 @@ def test_not_actionable_render_is_read_only(monkeypatch):
     from contextlib import nullcontext
     from types import SimpleNamespace
 
-    import ui.dashboard as dashboard
 
     class Client:
         def __getattr__(self, name):
@@ -872,9 +873,9 @@ def test_not_actionable_render_is_read_only(monkeypatch):
         expander=lambda *args, **kwargs: nullcontext(),
         warning=lambda *args, **kwargs: None,
     )
-    monkeypatch.setattr(dashboard, "st", fake_streamlit)
+    patch_dashboard(monkeypatch, "st", fake_streamlit)
     item = replace(job(233), availability_status="expired", location_eligibility="unclear")
-    dashboard._render_job(item, Client(), user_id="user", cv_version_id=1, active_profile_id=None, storage_bucket="private")
+    dashboard_cards._render_job(item, Client(), user_id="user", cv_version_id=1, active_profile_id=None, storage_bucket="private")
 
 
 def test_manual_full_jd_without_assessment_is_ready_to_rate():
@@ -1057,7 +1058,6 @@ def test_company_override_resolves_metadata_quality_without_changing_current_fit
 def test_inline_metadata_controls_render_without_writes_for_discovered_manual_and_suspicious_cards(monkeypatch):
     from types import SimpleNamespace
 
-    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self):
@@ -1075,7 +1075,7 @@ def test_inline_metadata_controls_render_without_writes_for_discovered_manual_an
         markdown=lambda value, **kwargs: calls.append(("text", value)),
         button=lambda label, **kwargs: calls.append(("button", label, kwargs.get("key"))) or False,
     )
-    monkeypatch.setattr(dashboard, "st", fake_st)
+    patch_dashboard(monkeypatch, "st", fake_st)
 
     class NoWriteClient:
         def json_request(self, *args, **kwargs):
@@ -1086,11 +1086,11 @@ def test_inline_metadata_controls_render_without_writes_for_discovered_manual_an
         replace(job(802), is_manual=True),
         replace(job(803), company="Unknown company", title="Our Mission", metadata_quality_issues=("title_is_page_heading",)),
     ):
-        dashboard._render_metadata_field_content(
+        dashboard_cards._render_metadata_field_content(
             item, "title", item.title, client=NoWriteClient(), user_id="user",
             disabled=False,
         )
-        dashboard._render_metadata_field_content(
+        dashboard_cards._render_metadata_field_content(
             item, "company", item.company, client=NoWriteClient(), user_id="user",
             disabled=False,
         )
@@ -1102,7 +1102,6 @@ def test_inline_metadata_controls_render_without_writes_for_discovered_manual_an
 def test_metadata_edit_only_opens_inline_editor_without_app_rerun_or_write(monkeypatch):
     from types import SimpleNamespace
 
-    import ui.dashboard as dashboard
 
     class Column:
         def __enter__(self):
@@ -1122,14 +1121,14 @@ def test_metadata_edit_only_opens_inline_editor_without_app_rerun_or_write(monke
         button=lambda label, **kwargs: label == ":material/edit:",
         rerun=lambda **kwargs: reruns.append(kwargs),
     )
-    monkeypatch.setattr(dashboard, "st", fake_st)
+    patch_dashboard(monkeypatch, "st", fake_st)
 
     class NoWriteClient:
         def json_request(self, *args, **kwargs):
             raise AssertionError("Opening the editor must not write")
 
     item = job(804)
-    dashboard._render_metadata_field_content(
+    dashboard_cards._render_metadata_field_content(
         item, "title", item.title, client=NoWriteClient(), user_id="user",
         disabled=False,
     )

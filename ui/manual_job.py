@@ -65,7 +65,7 @@ def normalize_listing_url(value: str | None) -> str:
     value = _clean_metadata(value)
     if not value:
         raise ValueError("Enter the job listing URL.")
-    from .dashboard import validate_listing_url
+    from .dashboard_verification import validate_listing_url
 
     return validate_listing_url(value)
 
