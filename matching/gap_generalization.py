@@ -276,7 +276,7 @@ def _call_gap_generalizer(
     existing_categories: list[dict[str, str]],
     model: str,
 ) -> GapGeneralizationOutput:
-    content = {
+    content: dict[str, Any] = {
         "source_gaps": [
             {
                 "source_gap_id": gap.source_gap_id,
@@ -487,8 +487,8 @@ def calculate_gap_analytics(
     ids_by_assessment: dict[int, set[tuple[int, str]]] = defaultdict(set)
     job_by_assessment: dict[int, int] = {}
     for gap in source_gaps:
-        key = (gap.candidate_profile_id, gap.source_gap_id)
-        ids_by_assessment[gap.assessment_id].add(key)
+        gap_ref = (gap.candidate_profile_id, gap.source_gap_id)
+        ids_by_assessment[gap.assessment_id].add(gap_ref)
         job_by_assessment[gap.assessment_id] = gap.job_id
     complete_assessments = {
         assessment_id for assessment_id, ids in ids_by_assessment.items() if ids.issubset(mapping_by_id)

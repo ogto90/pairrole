@@ -277,3 +277,4 @@ def parse_candidate_profile(
                 ) from exc
         except (AttributeError, TypeError, ValueError) as exc:
             raise CVParserValidationError("OpenAI output failed CandidateProfile validation.") from exc
+    raise CVParserValidationError("CandidateProfile parsing did not produce a profile after one retry.")

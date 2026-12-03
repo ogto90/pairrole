@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import InitErrorDetails
 
 from .candidate_profile import (
     CandidateProfile,
@@ -242,8 +244,8 @@ def normalize_extracted_profile(
     if len(evidence_by_id) != len(evidence):
         raise ValueError("extracted evidence IDs must be unique")
 
-    reference_errors = []
-    reference_groups = [
+    reference_errors: list[InitErrorDetails] = []
+    reference_groups: list[tuple[str, Sequence[Any]]] = [
         ("capabilities", extracted.capabilities),
         ("tools_platforms", extracted.tools_platforms),
         ("roles", extracted.roles),
@@ -258,7 +260,6 @@ def normalize_extracted_profile(
                         {
                             "type": "value_error",
                             "loc": (group_name, index, "evidence_refs", ref_index),
-                            "msg": "unknown evidence reference",
                             "input": ref,
                             "ctx": {"error": "unknown evidence reference"},
                         }

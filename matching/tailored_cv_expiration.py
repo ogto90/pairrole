@@ -223,6 +223,7 @@ def _cleanup_one(client, candidate, current, result, *, require_archived: bool =
     if require_archived and not archived:
         result.retained += 1
         return
+    deadline: datetime | None
     if archived and status not in ACTIVE_APPLICATION_STATUSES:
         # Archiving ends CV availability immediately. Keep the historical row,
         # but make the existing idempotent artifact cleanup path due now.

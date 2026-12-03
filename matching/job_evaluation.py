@@ -259,13 +259,13 @@ def normalize_structured_interpretation(data: dict[str, Any] | StructuredJobInte
         parsed = data
     else:
         payload = dict(data)
-        requirements = []
+        raw_requirements: list[dict[str, Any]] = []
         for item in payload.get("requirements", []):
             clean = {key: value for key, value in item.items() if key != "importance_weight"}
             if clean.get("years_required") is not None and not clean.get("duration_concept"):
                 clean["duration_concept"] = clean.get("normalized_concept")
-            requirements.append(clean)
-        payload["requirements"] = requirements
+            raw_requirements.append(clean)
+        payload["requirements"] = raw_requirements
         parsed = StructuredJobInterpretation.model_validate(payload)
     requirements: list[JobRequirement] = []
     mappings: list[RequirementEvidenceMapping] = []

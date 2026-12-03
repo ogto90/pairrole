@@ -40,10 +40,10 @@ def classify_work_model(
         return structured
     text = re.sub(r"<[^>]*>", " ", f"{title}\n{description}")
     text = re.sub(r"\bThis (?:is )?a (?:Full|Fully|100%)? ?Remote job,? the offer is available from:", "", text, flags=re.I)
-    exact = {
-        model for model, pattern in (("hybrid", _HYBRID), ("onsite", _ONSITE), ("remote", _REMOTE))
-        if pattern.search(text)
-    }
+    patterns: tuple[tuple[WorkModel, re.Pattern[str]], ...] = (
+        ("hybrid", _HYBRID), ("onsite", _ONSITE), ("remote", _REMOTE),
+    )
+    exact: set[WorkModel] = {model for model, pattern in patterns if pattern.search(text)}
     if re.search(r"\bhybrid\b", title, re.I):
         exact.add("hybrid")
     if re.search(r"\b(?:on[- ]?site|in[- ]?office)\b", title, re.I):

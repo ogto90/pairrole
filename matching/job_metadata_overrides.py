@@ -53,6 +53,10 @@ def validate_metadata_override(field: MetadataField, value: str) -> str:
     return result
 
 
+def _clean_override(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 def resolve_effective_job_metadata(
     source_company: Any,
     source_title: Any,
@@ -63,12 +67,12 @@ def resolve_effective_job_metadata(
     row = override or {}
     raw_company = source_company if isinstance(source_company, str) else ""
     raw_title = source_title if isinstance(source_title, str) else ""
-    company_override = row.get("company_override")
-    title_override = row.get("title_override")
-    company_overridden = isinstance(company_override, str) and bool(company_override.strip())
-    title_overridden = isinstance(title_override, str) and bool(title_override.strip())
-    company = company_override.strip() if company_overridden else (raw_company or "Unknown company")
-    title = title_override.strip() if title_overridden else (raw_title or "Untitled role")
+    company_override = _clean_override(row.get("company_override"))
+    title_override = _clean_override(row.get("title_override"))
+    company_overridden = bool(company_override)
+    title_overridden = bool(title_override)
+    company = company_override or raw_company or "Unknown company"
+    title = title_override or raw_title or "Untitled role"
     return EffectiveJobMetadata(
         source_company=raw_company,
         source_title=raw_title,
