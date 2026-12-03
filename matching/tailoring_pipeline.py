@@ -1,0 +1,261 @@
+"""Plan-based CV tailoring: model call, guards, one retry, render, page fit.
+
+The model returns a ``TailoringPlan``; nothing it writes is compiled until the
+plan has passed every guard and been rendered by deterministic code.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from pydantic import ValidationError
+
+from .cv_template import TEMPLATE_CONTRACT_VERSION, CVTemplate
+from .tailoring_guardrails import TailoringGuardrails
+from .tailoring_guards import GuardContext, Violation, check_plan, check_rendered, plan_stats, plan_warnings
+from .tailoring_plan import TAILORING_PLAN_PROMPT, TailoringPlan, render_user_message
+from .tailoring_render import RENDERER_VERSION, render_plan, resolve_plan
+
+MAX_COMPILES = 6
+DIAGNOSTICS_DIR = Path(__file__).resolve().parents[1] / ".diagnostics" / "cv-tailoring"
+_PAGES = re.compile(r"Output written on .*?\((\d+) pages?", re.DOTALL)
+
+Compiler = Callable[..., bytes]
+
+
+class PlanRejected(Exception):
+    """Internal: a plan failed the guards."""
+
+    def __init__(self, violations: list[Violation]):
+        super().__init__(f"{len(violations)} guard violations")
+        self.violations = violations
+
+
+@dataclass(frozen=True)
+class TailoringResult:
+    source: str
+    pdf: bytes
+    plan: TailoringPlan
+    report: dict[str, Any]
+
+
+def request_plan(
+    client: Any, *, messages: list[dict[str, str]], model: str, reasoning_mode: str, reasoning_effort: str,
+) -> TailoringPlan:
+    from .tailored_cv import TailoredCVError, tailoring_request_error
+
+    try:
+        response = client.responses.parse(
+            model=model,
+            reasoning={"mode": reasoning_mode, "effort": reasoning_effort},
+            input=messages,
+            text_format=TailoringPlan,
+        )
+    except Exception as exc:  # noqa: BLE001 - provider failures become a safe message
+        raise TailoredCVError(tailoring_request_error(exc)) from exc
+    parsed = getattr(response, "output_parsed", None)
+    if parsed is None:
+        raise TailoredCVError("The tailoring model returned no plan.")
+    try:
+        return parsed if isinstance(parsed, TailoringPlan) else TailoringPlan.model_validate(parsed)
+    except ValidationError as exc:
+        raise TailoredCVError("The tailoring model returned an invalid plan.") from exc
+
+
+def evaluate_plan(plan: TailoringPlan, ctx: GuardContext) -> str:
+    """Return the rendered LaTeX, or raise PlanRejected with every violation."""
+
+    violations = check_plan(plan, ctx)
+    if violations:
+        raise PlanRejected(violations)
+    try:
+        rendered = render_plan(plan, ctx.template, ctx.guardrails)
+    except (KeyError, ValueError, IndexError):
+        raise PlanRejected([Violation(rule="G1", unit_id=None, message="the plan could not be applied to the template")]) from None
+    violations = check_rendered(rendered, plan, ctx)
+    if violations:
+        raise PlanRejected(violations)
+    return rendered
+
+
+def _violations_block(violations: list[Violation]) -> str:
+    payload = json.dumps([item.model_dump() for item in violations], ensure_ascii=False, separators=(",", ":"))
+    payload = payload.replace("<", "\\u003c").replace(">", "\\u003e")
+    return (
+        "<guard_violations>\n" + payload + "\n</guard_violations>\n"
+        "Your previous plan was rejected by these checks. Return a corrected plan that fixes every violation."
+    )
+
+
+def page_count(diagnostics: dict[str, Any]) -> int:
+    from .tailored_cv import TailoredCVError
+
+    matches = _PAGES.findall(str(diagnostics.get("log") or ""))
+    if not matches:
+        raise TailoredCVError("The LaTeX log did not report a page count.")
+    return int(matches[-1])
+
+
+def base_page_count(template: CVTemplate, compiler: Compiler) -> int:
+    diagnostics: dict[str, Any] = {}
+    compiler(template.source, diagnostics=diagnostics)
+    return page_count(diagnostics)
+
+
+def _next_trim(plan: TailoringPlan, ctx: GuardContext, trims: list[str]) -> str | None:
+    protected = {
+        unit_id for entry in plan.coverage if entry.priority in {"hard", "core"} for unit_id in entry.unit_ids
+    }
+    removed = {edit.unit_id for edit in plan.edits if edit.action == "remove"}
+    inserted = {insertion.bank_id for insertion in plan.insertions}
+    entry_ids = ctx.template.skill_entry_ids()
+    candidates: list[str] = []
+    for unit_id in plan.trim_order:
+        if unit_id in trims or unit_id in removed:
+            continue
+        unit = ctx.template.unit(unit_id)
+        if unit is not None and (unit.locked or unit.kind != "bullet"):
+            continue
+        if unit is None and unit_id not in inserted and unit_id not in entry_ids:
+            continue
+        attempt = (*trims, unit_id)
+        resolved = resolve_plan(plan, ctx.template, ctx.guardrails, trims=attempt)
+        if any(not bullets for bullets in resolved.bullets.values()):
+            continue
+        if resolved.skill_rows is not None and any(not indexes for _, indexes in resolved.skill_rows):
+            continue
+        if check_rendered(render_plan(plan, ctx.template, ctx.guardrails, trims=attempt), plan, ctx):
+            continue
+        candidates.append(unit_id)
+    unprotected = [unit_id for unit_id in candidates if unit_id not in protected]
+    choices = unprotected or candidates
+    return choices[0] if choices else None
+
+
+def fit_to_pages(
+    plan: TailoringPlan, ctx: GuardContext, *, page_limit: int, compiler: Compiler,
+) -> tuple[str, bytes, int, list[str], int]:
+    """Compile, trimming in the plan's trim_order until the page limit is met."""
+
+    from .tailored_cv import TailoredCVError
+
+    trims: list[str] = []
+    compiles = 0
+    while True:
+        rendered = render_plan(plan, ctx.template, ctx.guardrails, trims=tuple(trims))
+        violations = check_rendered(rendered, plan, ctx)
+        if violations:
+            raise TailoredCVError("Trimming the tailored CV would break the candidate's rules.")
+        diagnostics: dict[str, Any] = {}
+        pdf = compiler(rendered, diagnostics=diagnostics)
+        compiles += 1
+        pages = page_count(diagnostics)
+        if pages <= page_limit:
+            return rendered, pdf, pages, trims, compiles
+        candidate = _next_trim(plan, ctx, trims) if compiles < MAX_COMPILES else None
+        if candidate is None:
+            raise TailoredCVError(
+                f"The tailored CV is {pages} pages and could not be trimmed to the {page_limit}-page limit."
+            )
+        trims.append(candidate)
+
+
+def write_diagnostics(files: dict[str, Any]) -> str | None:
+    """Write private diagnostics (0700 directory, 0600 files); return the relative path."""
+
+    try:
+        DIAGNOSTICS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        directory = DIAGNOSTICS_DIR / uuid4().hex
+        directory.mkdir(mode=0o700)
+        for name, content in files.items():
+            descriptor = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(content, indent=2, ensure_ascii=False))
+    except OSError:
+        return None
+    try:
+        return str(directory.relative_to(DIAGNOSTICS_DIR.parents[1]))
+    except ValueError:
+        return str(directory)
+
+
+def run_tailoring(
+    *,
+    template: CVTemplate,
+    guardrails: TailoringGuardrails,
+    model_input: dict[str, Any],
+    ctx: GuardContext,
+    ai_client: Any,
+    model: str,
+    reasoning_mode: str,
+    reasoning_effort: str,
+    compiler: Compiler,
+    page_limit: int,
+) -> TailoringResult:
+    from .tailored_cv import TAILORED_CV_VERSION, TailoredCVError
+
+    messages = [
+        {"role": "system", "content": TAILORING_PLAN_PROMPT},
+        {"role": "user", "content": render_user_message(model_input)},
+    ]
+    plans: list[TailoringPlan] = []
+    rejected: list[list[Violation]] = []
+    rendered: str | None = None
+    for _ in range(2):
+        plan = request_plan(ai_client, messages=messages, model=model, reasoning_mode=reasoning_mode, reasoning_effort=reasoning_effort)
+        plans.append(plan)
+        try:
+            rendered = evaluate_plan(plan, ctx)
+            break
+        except PlanRejected as exc:
+            rejected.append(exc.violations)
+            messages = [
+                *messages,
+                {"role": "assistant", "content": plan.model_dump_json()},
+                {"role": "user", "content": _violations_block(exc.violations)},
+            ]
+    if rendered is None:
+        location = write_diagnostics({
+            **{f"plan-{index + 1}.json": plan.model_dump(mode="json") for index, plan in enumerate(plans)},
+            "violations.json": [[item.model_dump() for item in attempt] for attempt in rejected],
+        })
+        detail = f"\nOffline debugging files: {location}" if location else ""
+        raise TailoredCVError(
+            "The AI's tailoring plan broke the CV rules twice, so nothing was saved. Please retry." + detail
+        )
+
+    plan = plans[-1]
+    try:
+        source, pdf, pages, trims, compiles = fit_to_pages(plan, ctx, page_limit=page_limit, compiler=compiler)
+    except TailoredCVError as exc:
+        location = write_diagnostics({"plan.json": plan.model_dump(mode="json"), "error.json": {"error": str(exc).split("\n")[0]}})
+        detail = f"\nOffline debugging files: {location}" if location and "Offline debugging files" not in str(exc) else ""
+        raise TailoredCVError(str(exc) + detail) from exc
+
+    stats = plan_stats(plan, ctx)
+    report = {
+        "tailoring_version": TAILORED_CV_VERSION,
+        "renderer_version": RENDERER_VERSION,
+        "template_contract": TEMPLATE_CONTRACT_VERSION,
+        "guardrails_present": not guardrails.is_default,
+        "guardrails_sha256": None if guardrails.is_default else guardrails.sha256(),
+        "attempts": len(plans),
+        "rejected_violations": [item.model_dump() for item in (rejected[0] if rejected else [])],
+        "violations": [],
+        "warnings": plan_warnings(plan, ctx, trims=tuple(trims)),
+        "trims": trims,
+        "page_count": pages,
+        "page_limit": page_limit,
+        "compiles": compiles,
+        "changed_units": stats.changed_units,
+        "editable_units": stats.editable_units,
+        "changed_unit_ratio": round(stats.ratio, 4),
+    }
+    return TailoringResult(source, pdf, plan, report)
