@@ -14,11 +14,11 @@ Credentials, CVs and application history belong in private deployment storage. T
 
 | Boundary | Approach | Verification limit |
 | --- | --- | --- |
-| External job URLs and responses | The shared [HTTP client](../tools/safe_http.ts) validates destinations and redirects and limits response processing. | New fetch paths must use the same controls. |
-| Uploaded and generated LaTeX | The [compiler sandbox](../matching/latex_sandbox.py) restricts filesystem, network and resource access and fails closed. | Real isolation depends on host support; see [document operations](cv-artifact-safety.md). |
-| User records and documents | Owner-scoped application checks, database constraints and row-level security protect data access. | Disposable database tests do not establish hosted Auth or Storage behavior. |
-| AI-generated content | Typed responses and evidence-reference checks reject invalid results before downstream actions. | These checks do not prove factual accuracy or resistance to prompt injection. |
-| Repository and delivery | Secret scans, source/dependency checks and security regressions run in CI. | Scanners have limited coverage; temporary dependency exceptions remain explicit and time-bound. |
+| External job URLs and responses | URLs taken from listings go through one [HTTP client](../tools/safe_http.ts). It rejects non-HTTP schemes, credentials in URLs, internal hostnames and private, loopback or link-local addresses; connects only to the address it checked, which blocks DNS rebinding; re-checks every redirect; and caps response size. | New fetch paths must use the same controls. |
+| Uploaded and generated LaTeX | The [compiler sandbox](../matching/latex_sandbox.py) runs LaTeX under bubblewrap with no network, shell escape disabled and CPU, memory and file-size limits. Without bubblewrap it refuses to compile rather than run unsandboxed. | Real isolation depends on host support; see [document operations](cv-artifact-safety.md). |
+| User records and documents | Queries are scoped to the owner in application code as well as by database constraints and row-level security, because the server uses a privileged database key. | Disposable database tests do not establish hosted Auth or Storage behavior. |
+| AI-generated content | Responses are parsed into typed schemas, and references to CV evidence must match stored evidence, before anything is saved or compiled. | These checks do not prove factual accuracy or resistance to prompt injection. |
+| Repository and delivery | CI runs gitleaks across the full history, CodeQL, hash-locked dependency checks and security regression tests. | Scanners have limited coverage; temporary dependency exceptions remain explicit and time-bound. |
 
 ## AI data and review
 
