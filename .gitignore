@@ -147,3 +147,8 @@ company_research/*.json
 # Personal exports from dashboard review
 /rated_listing_urls_*.csv
 /rejected_positions_*.csv
+
+# Test coverage data
+.coverage
+.coverage.*
+htmlcov/

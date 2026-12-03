@@ -1,5 +1,9 @@
 # PairRole
 
+[![Tests](https://github.com/ogto90/pairrole/actions/workflows/tests.yml/badge.svg)](https://github.com/ogto90/pairrole/actions/workflows/tests.yml)
+[![CodeQL](https://github.com/ogto90/pairrole/actions/workflows/codeql.yml/badge.svg)](https://github.com/ogto90/pairrole/actions/workflows/codeql.yml)
+[![Security regressions](https://github.com/ogto90/pairrole/actions/workflows/security-regressions.yml/badge.svg)](https://github.com/ogto90/pairrole/actions/workflows/security-regressions.yml)
+
 **A personal workspace for job research and application tracking.**
 
 PairRole brings job discovery, CV-based role comparisons and application tracking into one place. I created it to make my own job search more structured and keep the decisions and documents together.
