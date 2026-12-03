@@ -742,3 +742,16 @@ def test_summary_version_is_read_from_settings_not_hard_coded_in_sql():
     assert "revoke all on public.dashboard_summary_settings from public, anon, authenticated" in sql
     assert "A hard-coded dashboard summary version literal remains" in sql
     assert "Expected to rewrite 6 dashboard summary functions" in sql
+
+
+def test_duplicate_match_accepts_preserved_handled_summaries():
+    from pathlib import Path
+
+    migration = Path(
+        "supabase/migrations/20261203150000_duplicate_match_preserved_summaries.sql"
+    ).read_text()
+    assert migration.count("public.dashboard_job_attention_page(") == 1
+    assert migration.count("public.dashboard_job_page(") == 1
+    assert "'and ps.profile_revision = us.profile_revision'" in migration
+    assert ("or not public.dashboard_summary_profile_refresh_needed(p_user_id, h.id))'") in migration
+    assert "RAISE EXCEPTION" in migration

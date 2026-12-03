@@ -74,6 +74,7 @@ REQUIRED = {
         "test_frozen_interview_sources_cannot_be_rewritten",
         "test_generation_rpc_checks_owner_and_retry_identity",
         "test_cv_bucket_is_private",
+        "test_listing_already_applied_to_stays_out_of_ready_to_rate_after_profile_edits",
     },
 }
 REQUIRED["python-portable"] = REQUIRED["python"] - {
