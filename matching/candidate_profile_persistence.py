@@ -80,7 +80,7 @@ def _is_card_local_cv_write(method: str, path: str, body: bytes | None) -> bool:
             filters = parse_qs(path.partition("?")[2])
         except (ValueError, UnicodeError):
             return False
-        return (
+        return bool(
             isinstance(payload, dict)
             and payload.get("expires_at", object()) is None
             and filters.get("user_id") and filters["user_id"][0].startswith("eq.")
@@ -357,7 +357,7 @@ def _same_generation(
 ) -> bool:
     return (
         str(row.get("user_id")) == user_id
-        and int(row.get("cv_version_id")) == profile.source_cv_version_id
+        and int(row["cv_version_id"]) == profile.source_cv_version_id
         and row.get("schema_version") == profile.schema_version
         and row.get("parser_version") == PARSER_VERSION
         and row.get("model") == model

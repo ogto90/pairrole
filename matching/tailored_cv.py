@@ -414,12 +414,12 @@ def _escape_latex_region(source: str) -> str:
             continue
 
         if char == "{":
-            end = _group_end(source, index)
-            if end is not None:
+            group_end = _group_end(source, index)
+            if group_end is not None:
                 output.append("{")
-                output.append(_escape_latex_region(source[index + 1:end - 1]))
+                output.append(_escape_latex_region(source[index + 1:group_end - 1]))
                 output.append("}")
-                index = end
+                index = group_end
                 continue
 
         if char == "%":
@@ -438,10 +438,10 @@ def _escape_latex_region(source: str) -> str:
 
         if char == "$":
             delimiter = "$$" if source.startswith("$$", index) else "$"
-            end = _dollar_math_end(source, index, delimiter)
-            if end is not None:
-                output.append(source[index:end])
-                index = end
+            math_end = _dollar_math_end(source, index, delimiter)
+            if math_end is not None:
+                output.append(source[index:math_end])
+                index = math_end
                 continue
             output.append(r"\$" * len(delimiter))
             index += len(delimiter)
