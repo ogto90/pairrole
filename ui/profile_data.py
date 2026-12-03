@@ -275,12 +275,12 @@ def tailoring_review(source: str, cv_row: dict[str, Any]) -> dict[str, Any]:
         "problems": problems,
         "warnings": warnings,
         "confirmed": bool(guardrails and not problems and cv_row.get("tailoring_guardrails_confirmed_at")),
-        "counts": {
-            "locked texts": len(guardrails.locked_text) if guardrails else 0,
-            "do-not-claim rules": len(guardrails.do_not_claim) if guardrails else 0,
-            "facts": len(guardrails.fact) if guardrails else 0,
-            "bank bullets": len(guardrails.bank) if guardrails else 0,
-            "alternatives": len(guardrails.alt_headline) + len(guardrails.alt_summary) if guardrails else 0,
+        "counts": {  # singular labels; the panel adds the plural "s"
+            "locked text": len(guardrails.locked_text) if guardrails else 0,
+            "do-not-claim rule": len(guardrails.do_not_claim) if guardrails else 0,
+            "fact": len(guardrails.fact) if guardrails else 0,
+            "bank bullet": len(guardrails.bank) if guardrails else 0,
+            "alternative": len(guardrails.alt_headline) + len(guardrails.alt_summary) if guardrails else 0,
         },
     }
 
