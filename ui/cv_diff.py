@@ -12,9 +12,10 @@ from urllib.parse import urlencode
 import streamlit as st
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
+from matching.cv_template import strip_latex_comments
 from matching.job_metadata_overrides import get_job_metadata_override, resolve_effective_job_metadata
 from matching.tailored_cv import TailoredCVError, compile_latex
-from matching.tailored_cv_diff import CVDiff, CVTextUnit, compare_cv_sources
+from matching.tailored_cv_diff import CVDiff, CVTextUnit, PlanChange, compare_cv_sources, describe_plan
 from ui.css import inject_css
 
 from .dashboard_data import job_pdf_filename
@@ -154,7 +155,7 @@ def load_diff_context(client: SupabaseRestClient, tailored_cv_id: int, user_id: 
     tailored_rows = _rows(
         client,
         "cv_versions",
-        {"select": "id,user_id,job_id,is_base,source_cv_version_id,storage_bucket,tex_file_path,pdf_file_path,file_path,created_at,artifacts_deleted_at", "id": f"eq.{tailored_cv_id}", "user_id": f"eq.{owner_id}"},
+        {"select": "id,user_id,job_id,is_base,source_cv_version_id,storage_bucket,tex_file_path,pdf_file_path,file_path,created_at,artifacts_deleted_at,tailoring_plan,tailoring_report,tailoring_coverage", "id": f"eq.{tailored_cv_id}", "user_id": f"eq.{owner_id}"},
     )
     if len(tailored_rows) != 1:
         raise PersistenceError("The tailored CV could not be found.")
@@ -266,6 +267,112 @@ def _render_diff(diff: CVDiff, *, changes_only: bool) -> None:
             _render_section_units(tailored_units)
 
 
+_STATUS_LABELS = {
+    "evidenced": "Evidenced", "surfaced": "Surfaced", "underemphasized": "Underemphasized", "gap": "Gap",
+}
+_PRIORITY_LABELS = {
+    "hard": "Hard requirement", "core": "Core", "scope": "Scope", "theme": "Theme",
+    "supporting": "Supporting", "nice_to_have": "Nice to have",
+}
+_CHANGE_LABELS = {
+    "rewrite": "REWRITTEN", "remove": "REMOVED", "insert": "ADDED FROM BANK",
+    "alternative": "APPROVED ALTERNATIVE", "reorder": "REORDERED", "skills": "SKILLS REORDERED",
+}
+
+
+def coverage_rows(coverage: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Coverage as table rows, hard and core requirements and gaps first."""
+
+    order = {"hard": 0, "core": 1, "scope": 2, "theme": 3, "supporting": 4, "nice_to_have": 5}
+    rows = sorted(coverage, key=lambda item: (order.get(str(item.get("priority")), 9), item.get("status") != "gap"))
+    return [
+        {
+            "Requirement": str(item.get("requirement", "")),
+            "Priority": _PRIORITY_LABELS.get(str(item.get("priority")), str(item.get("priority", ""))),
+            "Status": _STATUS_LABELS.get(str(item.get("status")), str(item.get("status", ""))),
+            "Evidence": ", ".join(str(unit) for unit in item.get("unit_ids") or []),
+            "Note": str(item.get("note", "")),
+        }
+        for item in rows
+    ]
+
+
+def check_lines(report: dict[str, Any]) -> list[str]:
+    """Human-readable guard results for the Checks panel."""
+
+    lines = []
+    attempts = int(report.get("attempts") or 1)
+    rejected = report.get("rejected_violations") or []
+    if report.get("violations"):
+        lines.append(f"{len(report['violations'])} guard violations recorded.")
+    else:
+        lines.append("All guards passed (G1–G10).")
+    if attempts > 1:
+        lines.append(f"The first plan was rejected ({len(rejected)} violation{'s' if len(rejected) != 1 else ''}); the retry passed.")
+    if report.get("page_count") is not None:
+        lines.append(f"Pages: {report['page_count']} of {report.get('page_limit')} allowed.")
+    if report.get("changed_unit_ratio") is not None:
+        lines.append(f"Changed units: {float(report['changed_unit_ratio']):.0%} ({report.get('changed_units')} of {report.get('editable_units')}).")
+    if report.get("trims"):
+        lines.append("Trimmed to fit: " + ", ".join(str(item) for item in report["trims"]) + ".")
+    lines.append("Guardrails: " + ("owner-confirmed" if report.get("guardrails_present") else "none in this CV (defaults)") + ".")
+    return lines
+
+
+def _render_plan_change(change: PlanChange) -> None:
+    label = _CHANGE_LABELS.get(change.kind, change.kind.upper())
+    why = " · ".join(part for part in (change.requirement, change.reason) if part)
+    before = escape(change.before).replace("\n", "<br>") if change.before else "<em>—</em>"
+    after = escape(change.after).replace("\n", "<br>") if change.after else "<em>Removed</em>"
+    st.markdown(
+        f"<div class='diff-change-card diff-change-modified'><div class='diff-state'>{label}</div>"
+        f"<div class='diff-unit-kind'>{escape(change.unit)}</div>"
+        f"<div class='diff-unit-text'><span class='diff-removed'>{before}</span></div>"
+        f"<div class='diff-unit-text'>→ <span class='diff-added'>{after}</span></div>"
+        f"<div class='diff-position'>{escape(why)}</div></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _render_tailoring_review(context: DiffContext) -> None:
+    """The v5 plan: role reading, changes with reasons, coverage, and checks."""
+
+    plan = context.tailored.get("tailoring_plan")
+    if not isinstance(plan, dict):
+        st.caption("This CV was generated before tailoring plans were recorded, so only the text comparison is available.")
+        return
+    report = context.tailored.get("tailoring_report") or {}
+    coverage = context.tailored.get("tailoring_coverage") or plan.get("coverage") or []
+    if plan.get("target_role_reading"):
+        st.markdown("### Role reading")
+        st.write(str(plan["target_role_reading"]))
+    for warning in report.get("warnings") or []:
+        st.warning(str(warning))
+    tabs = st.tabs(["Changes and reasons", "Job requirement coverage", "Checks"])
+    with tabs[0]:
+        try:
+            changes = describe_plan(context.base_source, plan)
+        except ValueError:
+            st.error("The stored tailoring plan could not be read.")
+            changes = ()
+        if not changes:
+            st.info("The plan kept the base CV unchanged.")
+        for change in changes:
+            _render_plan_change(change)
+    with tabs[1]:
+        rows = coverage_rows(coverage)
+        if rows:
+            gaps = sum(row["Status"] == "Gap" for row in rows)
+            if gaps:
+                st.markdown(f"**{gaps} requirement{'s' if gaps != 1 else ''} not supported by the evidence.** The CV does not claim them.")
+            st.dataframe(rows, hide_index=True, use_container_width=True)
+        else:
+            st.info("No coverage was recorded.")
+    with tabs[2]:
+        for line in check_lines(report):
+            st.markdown(f"- {escape(line)}")
+
+
 def render_cv_diff(client: SupabaseRestClient, user_id: str | None = None) -> None:
     raw_id = st.query_params.get("cv_version_id")
     try:
@@ -281,7 +388,8 @@ def render_cv_diff(client: SupabaseRestClient, user_id: str | None = None) -> No
         st.link_button("Back to Jobs", "?view=jobs")
         return
 
-    diff = compare_cv_sources(context.base_source, context.tailored_source)
+    # Comments hold private notes and guardrails; compare visible content only.
+    diff = compare_cv_sources(strip_latex_comments(context.base_source), context.tailored_source)
     job = context.job or {}
     title = f"{job.get('title', 'Tailored CV')} · {job.get('company', '')}".strip(" ·")
     st.markdown("# Tailored CV Changes")
@@ -316,4 +424,6 @@ def render_cv_diff(client: SupabaseRestClient, user_id: str | None = None) -> No
             file_name=job_pdf_filename(job.get("company"), job.get("title")),
             mime="application/pdf",
         )
+    _render_tailoring_review(context)
+    st.markdown("### Text comparison")
     _render_diff(diff, changes_only=view == "Changes only")

@@ -137,6 +137,7 @@ def test_ready_download_is_read_only_on_click_and_keeps_existing_actions(setup, 
     dashboard.st.button = lambda label, **kwargs: buttons.append(label)
     dashboard.st.link_button = lambda label, *args, **kwargs: buttons.append(label)
     patch_dashboard(monkeypatch, "_download_tailored_pdf_cached", lambda *args: reads.append(args) or b"%PDF-fake")
+    patch_dashboard(monkeypatch, "tailoring_readiness", lambda *args: None)
     for _ in range(2):
         dashboard_cv._render_cv_actions(job, object(), "user-1", 2, 7, "private")
     assert reads == []  # rendering cards must not download PDFs
@@ -155,6 +156,7 @@ def test_streamlit_generate_click_only_reruns_cv_fragment(monkeypatch):
         submitted.append(future)
         return future
     patch_dashboard(monkeypatch, "_CV_EXECUTOR", SimpleNamespace(submit=submit))
+    patch_dashboard(monkeypatch, "tailoring_readiness", lambda *args: None)
     app = AppTest.from_string('''
 import streamlit as st
 from dataclasses import replace
@@ -169,3 +171,43 @@ _render_cv_controls(job, object(), "user-1", 2, 7, "private")
     assert not app.exception
     assert len(submitted) == 1
     assert app.button(key="cv-progress-8").disabled
+
+
+def test_generate_is_disabled_until_tailoring_is_ready(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    reason = "Confirm the tailoring guardrails in Profile first."
+    patch_dashboard(monkeypatch, "tailoring_readiness", lambda *args: reason)
+    app = AppTest.from_string('''
+from dataclasses import replace
+from tests.test_dashboard_actions import _dashboard_job
+from ui.dashboard_cv import _render_cv_controls
+job = replace(_dashboard_job(8, "Engineer"), fit_score=78, review_status="rated", description_kind="full", description="Full JD")
+_render_cv_controls(job, object(), "user-1", 2, 7, "private")
+''', default_timeout=10).run()
+    assert not app.exception
+    button = app.button(key="generate-cv-8")
+    assert button.disabled and button.help == reason
+
+
+def test_tailoring_readiness_reads_the_base_cv_state():
+    from ui.dashboard_cv import tailoring_readiness
+
+    class Client:
+        def __init__(self, row):
+            self.row, self.paths = row, []
+
+        def get_json(self, path):
+            self.paths.append(path)
+            return [self.row]
+
+    tailoring_readiness.clear()
+    client = Client({"cv_template_contract": None})
+    assert "does not follow the PairRole CV template" in tailoring_readiness(client, "user-1", 2)
+    assert "is_base=eq.true" in client.paths[0] and "user_id=eq.user-1" in client.paths[0]
+    tailoring_readiness.clear()
+    assert "Confirm the tailoring guardrails" in tailoring_readiness(
+        Client({"cv_template_contract": "v1", "tailoring_guardrails_sha256": "a" * 64}), "user-1", 2)
+    tailoring_readiness.clear()
+    assert tailoring_readiness(Client({"cv_template_contract": "v1"}), "user-1", 2) is None
+    tailoring_readiness.clear()

@@ -18,11 +18,13 @@ from .errors import user_facing_error
 from .profile_data import (
     EMPLOYMENT_TYPES,
     SENIORITY,
+    confirm_tailoring_guardrails,
     load_profile_context,
     parse_line_values,
     save_and_parse_base_cv,
     save_job_preferences,
     search_profile_model,
+    tailoring_review,
     validate_latex_upload,
 )
 
@@ -87,6 +89,79 @@ def _candidate_preview(profile: CandidateProfile | None) -> None:
         st.write(" · ".join(preview["key_areas"]) if preview["key_areas"] else "No capabilities recorded")
         st.markdown("**Certifications**")
         st.write(", ".join(preview["certifications"]) or "None recorded")
+
+
+def _render_tailoring_guardrails(client: SupabaseRestClient, user_id: str, cv: dict) -> None:
+    """Review panel for the base CV's tailoring guardrails, with Confirm."""
+
+    st.markdown("**CV tailoring**")
+    key = f"profile_tailoring_review_{cv['id']}"
+    if key not in st.session_state:
+        try:
+            source = client.download_storage_object(cv["storage_bucket"], cv["file_path"]).decode("utf-8")
+        except (PersistenceError, UnicodeDecodeError) as exc:
+            st.error(f"The CV could not be checked for tailoring: {exc}")
+            return
+        st.session_state[key] = tailoring_review(source, cv)
+    review = st.session_state[key]
+    if review["contract_problems"]:
+        st.error(
+            "This CV cannot be tailored because it does not follow the PairRole CV template. "
+            "Fix these constructs and upload it again:"
+        )
+        for problem in review["contract_problems"]:
+            st.markdown(f"- {problem}")
+        return
+    for problem in review["problems"]:
+        st.error(problem)
+    guardrails = review["guardrails"]
+    if guardrails is None:
+        st.info(
+            "No tailoring guardrails in this CV. Tailoring runs with defaults: no locked text, no do-not-claim "
+            "rules, no bullet bank, the current page count as the page limit, and no spelling rule."
+        )
+        return
+    counts = review["counts"]
+    st.caption(
+        f"Page limit {guardrails.page_limit} · spelling {guardrails.spelling} · "
+        + " · ".join(f"{value} {name}" for name, value in counts.items())
+    )
+    with st.expander("Review tailoring guardrails", expanded=not review["confirmed"]):
+        if guardrails.editable_headline_lines:
+            st.markdown("**Editable headline lines:** " + ", ".join(str(line) for line in guardrails.editable_headline_lines))
+        sections = (
+            ("Locked text (kept exactly)", [f"“{text}”" for text in guardrails.locked_text]),
+            ("Never claim", [f"{item.claim} ({item.id})" + (f" — allowed in {', '.join(item.except_sections)}" if item.except_sections else "") for item in guardrails.do_not_claim]),
+            ("Facts", [f"{item.text} ({item.id}{', ' + item.role if item.role else ''})" for item in guardrails.fact]),
+            ("Bullet bank", [f"{item.text} ({item.id}, {item.role})" for item in guardrails.bank]),
+            ("Alternative headlines", [f"{' / '.join(item.lines)} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_headline]),
+            ("Alternative summaries", [f"{item.text} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_summary]),
+        )
+        for title, items in sections:
+            if items:
+                st.markdown(f"**{title}**")
+                for item in items:
+                    st.text(f"• {item}")
+        for warning in review["warnings"]:
+            st.warning(warning)
+    if review["confirmed"]:
+        st.success(f"Guardrails confirmed {str(cv.get('tailoring_guardrails_confirmed_at'))[:10]}. Tailoring is enabled.")
+        return
+    if review["problems"]:
+        return
+    st.warning("Tailoring is disabled until you confirm these guardrails.")
+    if st.button("Confirm guardrails", type="primary", key=f"confirm_guardrails_{cv['id']}"):
+        try:
+            confirm_tailoring_guardrails(client, user_id=user_id, cv_version_id=int(cv["id"]), sha256=review["sha256"])
+        except PersistenceError as exc:
+            st.error(str(exc))
+            return
+        from ui.dashboard_cv import tailoring_readiness
+
+        tailoring_readiness.clear()
+        st.session_state.pop(key, None)
+        st.session_state["profile_cv_flash"] = "Tailoring guardrails confirmed"
+        st.rerun(scope="fragment")
 
 
 def _render_preferences(client: SupabaseRestClient, user_id: str, row: dict | None) -> None:
@@ -209,6 +284,7 @@ def render_profile(client: SupabaseRestClient, *, user_id: str) -> None:
                         st.code(source.decode("utf-8", errors="replace"), language="latex")
                     except PersistenceError as exc:
                         st.error(f"Current CV source could not be loaded: {exc}")
+            _render_tailoring_guardrails(client, user_id, cv)
         else:
             st.info("No base CV uploaded.")
 

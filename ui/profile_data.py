@@ -27,6 +27,7 @@ from matching.search_profile import SearchProfile
 from matching.tailoring_guardrails import (
     GuardrailsError,
     TailoringGuardrails,
+    alternative_warnings,
     check_guardrails_against_template,
     parse_guardrails,
 )
@@ -244,6 +245,43 @@ def tailoring_setup(source: str) -> dict[str, Any]:
         "guardrails": guardrails,
         "contract": TEMPLATE_CONTRACT_VERSION if template is not None else None,
         "contract_problems": contract_problems,
+    }
+
+
+def tailoring_review(source: str, cv_row: dict[str, Any]) -> dict[str, Any]:
+    """What the Profile guardrails panel shows for the active base CV."""
+
+    problems: list[str] = []
+    warnings: list[str] = []
+    try:
+        guardrails = parse_guardrails(source)
+    except GuardrailsError as exc:
+        guardrails, problems = None, list(exc.problems)
+    try:
+        template = parse_cv_template(strip_latex_comments(source))
+        contract_problems: list[str] = []
+    except CVTemplateError as exc:
+        template, contract_problems = None, list(exc.problems)
+    sha256 = guardrails.sha256() if guardrails else None
+    if guardrails is not None and template is not None:
+        problems += check_guardrails_against_template(guardrails, template)
+        warnings += alternative_warnings(guardrails, template)
+    if guardrails is not None and cv_row.get("tailoring_guardrails_sha256") != sha256:
+        problems.append("The stored guardrails do not match this CV file. Upload the CV again to review them.")
+    return {
+        "guardrails": guardrails,
+        "sha256": sha256,
+        "contract_problems": contract_problems,
+        "problems": problems,
+        "warnings": warnings,
+        "confirmed": bool(guardrails and not problems and cv_row.get("tailoring_guardrails_confirmed_at")),
+        "counts": {
+            "locked texts": len(guardrails.locked_text) if guardrails else 0,
+            "do-not-claim rules": len(guardrails.do_not_claim) if guardrails else 0,
+            "facts": len(guardrails.fact) if guardrails else 0,
+            "bank bullets": len(guardrails.bank) if guardrails else 0,
+            "alternatives": len(guardrails.alt_headline) + len(guardrails.alt_summary) if guardrails else 0,
+        },
     }
 
 
