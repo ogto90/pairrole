@@ -67,9 +67,16 @@ Review the workflows and your environment's branch restrictions before running t
 
 ```bash
 pip install --require-hashes -r requirements-lock.txt
-pytest -q
-bun test tests
+pytest -q --cov          # Python tests with a coverage report
+bun test tests           # TypeScript tests
+
+ruff check .             # Python lint
+mypy                     # type-checks matching/ (see pyproject.toml)
+bun install --frozen-lockfile --ignore-scripts
+bun run typecheck        # type-checks tools/ (see tsconfig.json)
 ```
+
+CI runs all of these on every pull request. Type-checking covers `matching/` and `tools/` so far; `ui/`, `scripts/` and the TypeScript tests will be added as they are cleaned up.
 
 Tests cover candidate evidence, discovery, application workflows and artifact handling. Some integration tests require a disposable local database or a host that supports the document sandbox. See [security checks](security-implementation-plan.md) for those requirements and the CI coverage boundary.
 
