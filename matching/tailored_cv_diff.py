@@ -7,9 +7,19 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from html import escape
+from typing import Any
 
 from .cv_skills_latex import SECTION_HEADING_RE
-from .cv_template import latex_plain_text, read_command
+from .cv_template import (
+    CVTemplate,
+    CVTemplateError,
+    latex_plain_text,
+    parse_cv_template,
+    read_command,
+    strip_latex_comments,
+)
+from .tailoring_guardrails import GuardrailsError, parse_guardrails
+from .tailoring_plan import TailoringPlan
 
 
 @dataclass(frozen=True)
@@ -197,3 +207,115 @@ def render_word_changes(changes: Iterable[tuple[str, str]]) -> str:
         escaped = escape(text)
         parts.append(f"<span class='{css}'>{escaped}</span>" if css else escaped)
     return " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# tailored_cv_v5: explain a stored plan against its base CV
+
+
+@dataclass(frozen=True)
+class PlanChange:
+    kind: str  # "rewrite", "remove", "insert", "alternative", "reorder", "skills"
+    unit: str  # human label
+    before: str
+    after: str
+    requirement: str
+    reason: str
+
+
+def _unit_label(template: CVTemplate | None, unit_id: str) -> str:
+    if template is None:
+        return unit_id
+    unit = template.unit(unit_id)
+    if unit is None:
+        return unit_id
+    if unit.kind == "bullet" and unit.container:
+        container = template.container(unit.container)
+        position = unit_id.rsplit(".b", 1)[-1].lstrip("0") or "0"
+        return f"{container.name if container else unit.container} · bullet {position}"
+    if unit.kind == "headline":
+        return f"Headline line {unit_id.split('.')[1]}"
+    if unit.kind == "skill_row":
+        return f"Skills · {unit.text.split(':', 1)[0]}"
+    return unit.section.title() if unit.kind == "summary" else unit_id
+
+
+def describe_plan(base_source: str, plan_json: dict[str, Any]) -> tuple[PlanChange, ...]:
+    """Every change in a stored plan, with base text, new text, requirement and reason."""
+
+    plan = TailoringPlan.model_validate(plan_json)
+    try:
+        template: CVTemplate | None = parse_cv_template(strip_latex_comments(base_source))
+    except CVTemplateError:
+        template = None
+    try:
+        guardrails = parse_guardrails(base_source)
+    except GuardrailsError:
+        guardrails = None
+
+    def text_of(unit_id: str) -> str:
+        unit = template.unit(unit_id) if template else None
+        if unit is not None:
+            return unit.text
+        bank = {item.id: item.text for item in guardrails.bank} if guardrails else {}
+        return bank.get(unit_id, unit_id)
+
+    changes: list[PlanChange] = []
+    if plan.alt_headline_id:
+        alternative = next((item for item in guardrails.alt_headline if item.id == plan.alt_headline_id), None) if guardrails else None
+        before = " / ".join(line.text for line in template.headlines) if template else ""
+        changes.append(PlanChange(
+            "alternative", "Headline", before,
+            " / ".join(alternative.lines) if alternative else plan.alt_headline_id,
+            alternative.use_when if alternative else "", "Approved alternative headline.",
+        ))
+    if plan.alt_summary_id:
+        summary = next((item for item in guardrails.alt_summary if item.id == plan.alt_summary_id), None) if guardrails else None
+        changes.append(PlanChange(
+            "alternative", "Summary", text_of("summary"),
+            summary.text if summary else plan.alt_summary_id,
+            summary.use_when if summary else "", "Approved alternative summary.",
+        ))
+    for edit in plan.edits:
+        changes.append(PlanChange(
+            edit.action, _unit_label(template, edit.unit_id), text_of(edit.unit_id),
+            edit.new_text or "" if edit.action == "rewrite" else "", edit.requirement, edit.reason,
+        ))
+    for insertion in plan.insertions:
+        changes.append(PlanChange(
+            "insert", f"{_container_name(template, insertion.container_id)} · from bullet bank", "",
+            insertion.new_text or text_of(insertion.bank_id), insertion.requirement, insertion.reason,
+        ))
+    for change in plan.skill_rows:
+        unit = template.unit(change.row_id) if template else None
+        changes.append(PlanChange(
+            "skills", _unit_label(template, change.row_id),
+            ", ".join(unit.entries or ()) if unit else "", ", ".join(change.entries), "", change.reason,
+        ))
+    for order in plan.orders:
+        if order.container_id == "skills":
+            before_ids = [row.id for row in template.skills.rows] if template and template.skills else []
+            label = "Skills · row order"
+        else:
+            container = template.container(order.container_id) if template else None
+            before_ids = [bullet.id for bullet in container.bullets] if container else []
+            label = f"{_container_name(template, order.container_id)} · bullet order"
+        if [unit_id for unit_id in order.unit_ids if unit_id in before_ids] == [
+            unit_id for unit_id in before_ids if unit_id in order.unit_ids
+        ] and len(order.unit_ids) <= len(before_ids):
+            continue  # only removals; nothing moved
+        changes.append(PlanChange(
+            "reorder", label,
+            "\n".join(_short(text_of(unit_id)) for unit_id in before_ids),
+            "\n".join(_short(text_of(unit_id)) for unit_id in order.unit_ids), "", "Most relevant evidence first.",
+        ))
+    return tuple(changes)
+
+
+def _container_name(template: CVTemplate | None, container_id: str) -> str:
+    container = template.container(container_id) if template else None
+    return container.name if container else container_id
+
+
+def _short(text: str, limit: int = 70) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"

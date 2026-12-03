@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import partial
+from urllib.parse import urlencode
 
 import streamlit as st
 
@@ -27,6 +28,26 @@ from .dashboard_data import (
 )
 
 _CV_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tailored-cv")
+
+
+@st.cache_data(ttl=30, max_entries=16, show_spinner=False)
+def tailoring_readiness(_client: SupabaseRestClient, user_id: str, cv_version_id: int) -> str | None:
+    """Why tailoring is unavailable for the base CV, or None when it may run.
+
+    This only disables the button; generation enforces the same rules itself.
+    """
+    rows = _client.get_json("/rest/v1/cv_versions?" + urlencode({
+        "select": "id,user_id,tailoring_guardrails_sha256,tailoring_guardrails_confirmed_at,cv_template_contract",
+        "id": f"eq.{cv_version_id}", "user_id": f"eq.{user_id}", "is_base": "eq.true",
+    }))
+    if not isinstance(rows, list) or len(rows) != 1:
+        return None  # let generation report the precise problem
+    row = rows[0]
+    if not row.get("cv_template_contract"):
+        return "The base CV does not follow the PairRole CV template. See Profile for what to fix."
+    if row.get("tailoring_guardrails_sha256") and not row.get("tailoring_guardrails_confirmed_at"):
+        return "Confirm the tailoring guardrails in Profile first."
+    return None
 
 
 @st.cache_data(ttl=30, max_entries=128, show_spinner=False)
@@ -151,8 +172,12 @@ def _render_cv_actions(job, client, user_id, cv_version_id, profile_id, storage_
                     key=f"download-cv-{job.id}-{job.tailored_cv_id}", disabled=busy,
                     use_container_width=True, on_click="ignore",
                 )
+                try:
+                    blocked = tailoring_readiness(client, user_id, cv_version_id)
+                except PersistenceError:
+                    blocked = None
                 st.button(
-                    "Regenerate", key=f"regenerate-cv-{job.id}", disabled=busy,
+                    "Regenerate", key=f"regenerate-cv-{job.id}", disabled=busy or blocked is not None, help=blocked,
                     use_container_width=True, on_click=_generate_cv,
                     args=(job, client, user_id, cv_version_id, profile_id, storage_bucket),
                     kwargs={"force": True},
@@ -161,9 +186,13 @@ def _render_cv_actions(job, client, user_id, cv_version_id, profile_id, storage_
         except PersistenceError as exc:
             st.error(f"Tailored CV download failed: {exc}")
     else:
+        try:
+            blocked = tailoring_readiness(client, user_id, cv_version_id)
+        except PersistenceError:
+            blocked = None
         st.button(
-            "Generate CV", key=f"generate-cv-{job.id}", disabled=busy,
-            on_click=_generate_cv,
+            "Generate CV", key=f"generate-cv-{job.id}", disabled=busy or blocked is not None,
+            help=blocked, on_click=_generate_cv,
             args=(job, client, user_id, cv_version_id, profile_id, storage_bucket),
             kwargs={"force": False},
         )
