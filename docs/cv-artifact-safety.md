@@ -38,6 +38,16 @@ are serialized. These files contain CV personal data and should remain local.
 They permit offline sanitizer/compilation replay without another AI request.
 Failures predating this diagnostic capture cannot be recovered from it.
 
+## Tailoring failures
+
+When the AI's tailoring plan fails the guards twice, or a guarded plan cannot
+be fit to the page limit, nothing is saved. The rejected plans and their
+violations (`plan-1.json`, `plan-2.json`, `violations.json`), or the plan and
+the error (`plan.json`, `error.json`), are written to
+`.diagnostics/cv-tailoring/<attempt>/` with the same private permissions (0700
+directories, 0600 files). Plans can quote CV and job text, so these files stay
+local. See [CV tailoring](cv-tailoring.md).
+
 ## Single-host expiration coordination
 
 Cleanup and application writes through `SupabaseRestClient` share a per-project

@@ -10,6 +10,11 @@ were restored together. The working-tree migration
 in the source ledger and was deliberately not applied as part of the hosting
 move. Review it separately before deployment.
 
+`20261203120000_cv_tailoring_v5.sql` adds nullable `cv_versions` columns for
+owner-confirmed tailoring guardrails (base CVs) and the accepted tailoring plan,
+guard report and coverage (tailored CVs). Apply it before running
+`tailored_cv_v5`. Like `20261106110502`, it is not yet in the deployed ledger.
+
 The October reconciliation below is historical, not the current migration count.
 See [local operations](local-supabase.md) for service control, backups and recovery.
 
