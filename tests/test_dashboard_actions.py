@@ -1221,8 +1221,7 @@ def test_card_shortens_long_country_lists_and_keeps_the_full_list_on_hover(monke
     assert "<IT>" not in meta
 
 @pytest.mark.parametrize(("posting_language", "note"), [
-    ("german", "Job description in German, not English"),
-    ("non_english", "Job description is not in English"),
+    ("non_english", "Job description not in English"),
     ("english", None),
     ("unknown", None),
 ])
