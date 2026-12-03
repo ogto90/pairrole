@@ -1,5 +1,5 @@
 .stApp{background:#0f1117;color:#f3f4f6}
-.block-container{max-width:1180px;padding-top:1.5rem}
+.block-container{max-width:1180px;padding-top:4.5rem}
 .diff-context,.diff-unit-kind,.diff-side-label,.diff-section-summary{color:#a8afbd;font-size:.8rem}
 .diff-section-heading{display:flex;align-items:center;gap:.7rem;margin-top:1.2rem}
 .diff-section-heading h3{margin:0;color:#f3f4f6}

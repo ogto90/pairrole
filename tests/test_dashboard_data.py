@@ -9,6 +9,7 @@ from ui.dashboard_data import (
     can_archive_job,
     can_rate_job,
     can_select_job,
+    compact_location,
     filter_dashboard_jobs,
     group_application_jobs,
     group_archive_jobs,
@@ -1225,3 +1226,13 @@ def test_backfill_selects_only_retryable_listings_without_a_full_jd_once():
     complete = replace(job(602), description_kind="full", description="Full description")
     ignored = replace(job(603), review_status="ignored")
     assert [selected.id for selected in select_candidates([missing, complete, ignored, missing])] == [601]
+
+
+def test_compact_location_keeps_short_places_and_counts_long_country_lists():
+    assert compact_location(None) == ""
+    assert compact_location("Vienna, Austria") == "Vienna, Austria"
+    six = "AT, DE, CH, NL, BE, LU"
+    assert compact_location(six) == six
+    many = ", ".join(f"C{index}" for index in range(120))
+    assert compact_location(many) == "C0, C1, C2, C3, C4 +115 more"
+    assert compact_location("AT, , DE, CH, NL, BE, LU, FR") == "AT, DE, CH, NL, BE +2 more"

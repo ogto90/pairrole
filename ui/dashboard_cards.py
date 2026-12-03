@@ -58,6 +58,7 @@ from .dashboard_data import (
     can_rerate_job,
     can_retry_pending_evidence,
     can_select_job,
+    compact_location,
     pending_reason,
 )
 from .dashboard_lifecycle import (
@@ -291,7 +292,11 @@ def _render_job(
         metadata: list[str] = []
         place = " · ".join(value for value in (job.location, job.remote_scope) if value)
         if place:
-            metadata.append(escape(place))
+            short_place = " · ".join(compact_location(value) for value in (job.location, job.remote_scope) if value)
+            if short_place == place:
+                metadata.append(escape(place))
+            else:
+                metadata.append(f"<span title='{escape(place, quote=True)}'>{escape(short_place)}</span>")
         if job.employment_type:
             employment_type = job.employment_type.strip().casefold()
             employment_label = {

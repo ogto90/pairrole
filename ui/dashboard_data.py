@@ -36,6 +36,24 @@ RATING_GROUPS: tuple[tuple[str, int | None, int | None], ...] = (
 )
 
 
+LOCATION_DISPLAY_LIMIT = 5
+
+
+def compact_location(value: str | None, *, limit: int = LOCATION_DISPLAY_LIMIT) -> str:
+    """Shorten a long comma-separated place list for display.
+
+    Listings open to many countries can carry a hundred or more codes. Keep the
+    first `limit` and count the rest; lists only one longer than `limit` are
+    shown in full, since "+1 more" saves nothing.
+    """
+    if not value:
+        return ""
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if len(parts) <= limit + 1:
+        return value.strip()
+    return f"{', '.join(parts[:limit])} +{len(parts) - limit} more"
+
+
 def job_pdf_filename(company: str | None, title: str | None) -> str:
     """Build a concise, filesystem-safe download name from job metadata."""
     parts = [re.sub(r"\s+", " ", value or "").strip() for value in (company, title)]

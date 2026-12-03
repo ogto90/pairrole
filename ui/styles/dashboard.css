@@ -4,7 +4,7 @@
 }
 .block-container {
     max-width: 1440px;
-    padding-top: 1.4rem;
+    padding-top: 4.5rem;
     padding-bottom: 2.5rem;
 }
 h1, h2, h3, p, label, [data-testid="stCaptionContainer"] {
