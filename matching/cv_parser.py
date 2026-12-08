@@ -25,6 +25,9 @@ from .cv_template import strip_latex_comments
 
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 DEFAULT_OPENAI_REASONING_EFFORT = "medium"
+OPENAI_REQUEST_TIMEOUT_SECONDS = 180.0
+"""Per-request limit; the SDK default (600 s, two retries) let one stuck parse hang for half an hour."""
+OPENAI_MAX_RETRIES = 1
 
 SYSTEM_PROMPT = """You extract a conservative, profession-neutral candidate evidence profile from a supplied CV.
 
@@ -165,7 +168,7 @@ def _build_client() -> Any:
             "The OpenAI SDK is not installed; install requirements-dev.txt."
         ) from exc
     try:
-        return OpenAI()
+        return OpenAI(timeout=OPENAI_REQUEST_TIMEOUT_SECONDS, max_retries=OPENAI_MAX_RETRIES)
     except Exception as exc:  # does not expose the key or configuration value
         raise CVParserConfigurationError("OpenAI client configuration is unavailable.") from exc
 

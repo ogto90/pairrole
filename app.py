@@ -97,7 +97,7 @@ def main() -> None:
                 st.title("Profile")
                 loading_notice(key, revision)
                 return
-            render_profile(client, user_id=user_id)
+            render_profile(client, user_id=user_id, page_key=key)
             return
         if page == "Gap analytics":
             key = (url, user_id, "Gap analytics")

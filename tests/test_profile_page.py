@@ -234,3 +234,62 @@ def test_candidate_preview_does_not_render_internal_evidence_labels():
     assert "skills_only" not in rendered
     assert "production_ownership" not in rendered
     assert "Vulnerability Management" in rendered
+
+
+def _parse_task_app(task, *, page_key=None):
+    from streamlit.testing.v1 import AppTest
+
+    profile_ui._APPTEST_CLIENT = FakeProfileClient()
+    profile_ui._APPTEST_PAGE_KEY = page_key
+    app = AppTest.from_function(profile_ui._render_profile_app_test, default_timeout=10)
+    if task is not None:
+        app.session_state[profile_ui._CV_PARSE_TASK] = {"user_id": "user-a", "old_cv_id": 1, "started_at": 0.0, **task}
+    return app
+
+
+def test_running_parse_shows_progress_and_locks_the_upload():
+    from concurrent.futures import Future
+
+    app = _parse_task_app({"future": Future()}).run()
+    assert not app.exception
+    assert any("Parsing CV" in item.value for item in app.info)
+    assert not [button for button in app.button if button.key == "profile_save_parse"]
+    assert profile_ui._CV_PARSE_TASK in app.session_state
+
+
+def test_finished_parse_reports_success_and_primes_the_page_cache():
+    from concurrent.futures import Future
+
+    future = Future()
+    future.set_result({"cv_version_id": 2})
+    key = ("https://supabase.example", "user-a", "Profile")
+    app = _parse_task_app({"future": future}, page_key=key).run()
+    assert not app.exception
+    assert any("CV and CandidateProfile updated" in item.value for item in app.success)
+    assert profile_ui._CV_PARSE_TASK not in app.session_state
+    assert app.session_state["profile_cv_upload_nonce"] == 1
+    assert app.session_state["page_read_tasks"][key]["future"].done()
+
+
+def test_failed_parse_keeps_the_upload_and_reports_the_error():
+    from concurrent.futures import Future
+
+    future = Future()
+    future.set_exception(RuntimeError("parse failed"))
+    app = _parse_task_app({"future": future}).run()
+    assert not app.exception
+    assert any("CV replacement failed" in item.value and "parse failed" in item.value for item in app.error)
+    assert profile_ui._CV_PARSE_TASK not in app.session_state
+    assert "profile_cv_upload_nonce" not in app.session_state
+
+
+def test_cv_parser_client_has_a_bounded_timeout(monkeypatch):
+    import openai
+
+    from matching import cv_parser
+
+    seen = {}
+    monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: seen.update(kwargs) or object())
+    cv_parser._build_client()
+    assert seen == {"timeout": cv_parser.OPENAI_REQUEST_TIMEOUT_SECONDS, "max_retries": cv_parser.OPENAI_MAX_RETRIES}
+    assert cv_parser.OPENAI_REQUEST_TIMEOUT_SECONDS < 600

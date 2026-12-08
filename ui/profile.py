@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import streamlit as st
 
@@ -15,6 +17,7 @@ from matching.tailored_cv import TailoredCVError, compile_latex
 from ui.css import inject_css
 
 from .errors import user_facing_error
+from .page_loading import store_page_data
 from .profile_data import (
     EMPLOYMENT_TYPES,
     SENIORITY,
@@ -36,13 +39,19 @@ def _parse_uploaded_cv(latex_text: str, cv_version_id: int) -> CandidateProfile:
 
 
 _APPTEST_CLIENT = None
+_APPTEST_PAGE_KEY = None
+
+# Parsing calls OpenAI and can take minutes, so it runs here instead of on the
+# session's script thread, which would freeze the page until it returned.
+_CV_PARSE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cv-parse")
+_CV_PARSE_TASK = "profile_cv_parse_task"
 
 
 def _render_profile_app_test() -> None:
     """Named entry point used only by Streamlit's offline AppTest harness."""
     import ui.profile as profile_ui
 
-    profile_ui.render_profile(profile_ui._APPTEST_CLIENT, user_id="user-a")
+    profile_ui.render_profile(profile_ui._APPTEST_CLIENT, user_id="user-a", page_key=profile_ui._APPTEST_PAGE_KEY)
 
 
 def _style() -> None:
@@ -164,6 +173,81 @@ def _render_tailoring_guardrails(client: SupabaseRestClient, user_id: str, cv: d
         st.rerun(scope="fragment")
 
 
+def _render_cv_replacement(client: SupabaseRestClient, user_id: str, cv: dict | None, page_key: tuple | None) -> None:
+    if flash := st.session_state.pop("profile_cv_flash", None):
+        st.success(flash)
+    if error := st.session_state.pop("profile_cv_error", None):
+        st.error(error)
+    task = st.session_state.get(_CV_PARSE_TASK)
+    if task is not None and task["user_id"] != user_id:
+        task = None
+    # A new key after each successful replace clears the uploader, so the
+    # same file can't be saved and parsed (and charged) a second time.
+    upload_nonce = st.session_state.get("profile_cv_upload_nonce", 0)
+    upload = st.file_uploader("LaTeX CV", type=["tex"], key=f"profile_cv_upload_{upload_nonce}", disabled=task is not None)
+    if task is not None:
+        _poll_cv_parse(client, user_id, page_key)
+        return
+    valid_source = None
+    if upload is not None:
+        try:
+            valid_source = validate_latex_upload(upload.name, upload.getvalue())
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.success("LaTeX structure validated. Current CV stays active until parsing succeeds.")
+    if st.button("Save & Parse", type="primary", disabled=valid_source is None, key="profile_save_parse") and upload is not None:
+        st.session_state[_CV_PARSE_TASK] = {
+            "user_id": user_id,
+            "old_cv_id": cv["id"] if cv else None,
+            "started_at": time.monotonic(),
+            "future": _CV_PARSE_EXECUTOR.submit(
+                save_and_parse_base_cv,
+                client, user_id=user_id, filename=upload.name, data=upload.getvalue(),
+                parser=_parse_uploaded_cv, model=os.getenv("OPENAI_MODEL", "gpt-6-luna"),
+            ),
+        }
+        st.rerun(scope="fragment")
+
+
+@st.fragment(run_every="1s")
+def _poll_cv_parse(client: SupabaseRestClient, user_id: str, page_key: tuple | None) -> None:
+    task = st.session_state.get(_CV_PARSE_TASK)
+    if task is None:
+        return
+    future = task["future"]
+    if not future.done():
+        elapsed = int(time.monotonic() - task["started_at"])
+        minutes, seconds = divmod(elapsed, 60)
+        st.info(
+            f"Parsing CV and preparing the new profile… {f'{minutes}m {seconds:02d}s' if minutes else f'{seconds}s'}  \n"
+            "The current CV stays active until this finishes. You can leave this page; the parse keeps running."
+        )
+        return
+    st.session_state.pop(_CV_PARSE_TASK, None)
+    if (exc := future.exception()) is not None:
+        st.session_state["profile_cv_error"] = (
+            f"CV replacement failed. The previous active CV and profile were preserved. {user_facing_error(exc)}"
+        )
+    else:
+        if task["old_cv_id"] is not None:
+            st.session_state.pop(f"profile_base_pdf_{task['old_cv_id']}", None)
+        st.session_state["profile_cv_flash"] = "CV and CandidateProfile updated"
+        st.session_state["profile_cv_upload_nonce"] = st.session_state.get("profile_cv_upload_nonce", 0) + 1
+        if page_key is not None:
+            # The save advanced the data revision. Hand the app the fresh
+            # context now, or the next app run would show a loading notice.
+            from matching.candidate_profile_persistence import supabase_data_revision
+
+            revision = supabase_data_revision()
+            try:
+                store_page_data(page_key, revision, load_profile_context(client, user_id))
+            except (PersistenceError, ValueError):
+                pass  # The app's own loader retries and reports it.
+    # The summary and CV panels sit outside this fragment.
+    st.rerun(scope="app")
+
+
 def _render_preferences(client: SupabaseRestClient, user_id: str, row: dict | None) -> None:
     st.subheader("Job Preferences")
     st.caption("Preferences guide discovery; they do not alter factual profile evidence or AI Fit.")
@@ -232,7 +316,7 @@ def _render_preferences(client: SupabaseRestClient, user_id: str, row: dict | No
 
 
 @st.fragment
-def render_profile(client: SupabaseRestClient, *, user_id: str) -> None:
+def render_profile(client: SupabaseRestClient, *, user_id: str, page_key: tuple | None = None) -> None:
     _style()
     st.title("Profile")
     try:
@@ -289,36 +373,7 @@ def render_profile(client: SupabaseRestClient, *, user_id: str) -> None:
             st.info("No base CV uploaded.")
 
         st.markdown("**Replace CV**")
-        if flash := st.session_state.pop("profile_cv_flash", None):
-            st.success(flash)
-        # A new key after each successful replace clears the uploader, so the
-        # same file can't be saved and parsed (and charged) a second time.
-        upload_nonce = st.session_state.get("profile_cv_upload_nonce", 0)
-        upload = st.file_uploader("LaTeX CV", type=["tex"], key=f"profile_cv_upload_{upload_nonce}")
-        valid_source = None
-        if upload is not None:
-            try:
-                valid_source = validate_latex_upload(upload.name, upload.getvalue())
-            except ValueError as exc:
-                st.error(str(exc))
-            else:
-                st.success("LaTeX structure validated. Current CV stays active until parsing succeeds.")
-        submitted = st.button("Save & Parse", type="primary", disabled=valid_source is None, key="profile_save_parse")
-        if submitted and upload is not None:
-            try:
-                with st.spinner("Parsing CV and preparing the new profile…"):
-                    save_and_parse_base_cv(
-                        client, user_id=user_id, filename=upload.name, data=upload.getvalue(),
-                        parser=_parse_uploaded_cv, model=os.getenv("OPENAI_MODEL", "gpt-6-luna"),
-                    )
-            except Exception as exc:  # noqa: BLE001 - UI boundary: the previous CV stays active
-                st.error(f"CV replacement failed. The previous active CV and profile were preserved. {user_facing_error(exc)}")
-            else:
-                if cv:
-                    st.session_state.pop(f"profile_base_pdf_{cv['id']}", None)
-                st.session_state["profile_cv_flash"] = "CV and CandidateProfile updated"
-                st.session_state["profile_cv_upload_nonce"] = upload_nonce + 1
-                st.rerun(scope="fragment")
+        _render_cv_replacement(client, user_id, cv, page_key)
     with candidate_col:
         _candidate_preview(context["candidate"])
 

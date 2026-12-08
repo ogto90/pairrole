@@ -2,7 +2,7 @@
 
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -68,6 +68,16 @@ def page_data(key: tuple, revision: Any, loader: Callable, *args, **kwargs):
             st.rerun()
         return PENDING
     return future.result()
+
+
+def store_page_data(key: tuple, revision: Any, value: Any) -> None:
+    """Record data a page just loaded itself, so the next app run shows it without a loading notice."""
+    future: Future = Future()
+    future.set_result(value)
+    entries = st.session_state.setdefault("page_read_tasks", {})
+    if (old := entries.get(key)) is not None:
+        old["future"].cancel()
+    entries[key] = {"revision": revision, "started_at": time.monotonic(), "future": future, "announced": True}
 
 
 @st.fragment(run_every="1s")
