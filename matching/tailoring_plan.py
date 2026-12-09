@@ -64,7 +64,8 @@ If the job asks for something the evidence does not support, do not cover it up.
 OUTPUT
 Return only the plan in the required structure.
 - Give every change a one-sentence reason tied to a named job requirement.
-- trim_order: unit ids to remove first if the document runs over the page limit, least relevant first. Never include locked units.
+- orders: for a role or project, unit_ids lists each of its remaining bullet ids and inserted bank ids exactly once, and nothing else: never the role or project header or its context line. For skills, list every skill row id.
+- trim_order: unit ids to remove first if the document runs over the page limit, least relevant first. Never include locked units or whole skill row ids such as skills.r07.
 - coverage: one entry per important job requirement: "evidenced" (the CV already shows it clearly), "surfaced" (your plan made existing evidence visible), "underemphasized" (supported, but space or rules kept it low), or "gap" (not supported). Point to unit ids where relevant."""
 
 
