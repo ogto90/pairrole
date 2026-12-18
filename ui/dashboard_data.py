@@ -839,6 +839,20 @@ def can_apply_job(job: DashboardJob) -> bool:
     )
 
 
+def can_record_past_application(job: DashboardJob) -> bool:
+    """Whether an application already sent can be recorded although the normal apply flow is blocked.
+
+    Recording what the user already did must not depend on the listing being
+    open today or on its eligibility being resolved, so this covers exactly the
+    unapplied listings that Mark applied cannot reach for those reasons.
+    """
+    from matching.application_lifecycle import can_apply_state
+    return (
+        can_apply_state(job.lifecycle_status)
+        and not (job.actionable and job.live_for_user)
+    )
+
+
 def can_select_job(job: DashboardJob) -> bool:
     """Selectable jobs must support at least one bulk action."""
     return can_archive_job(job) or can_rate_job(job)

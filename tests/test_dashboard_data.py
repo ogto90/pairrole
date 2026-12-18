@@ -872,6 +872,7 @@ def test_not_actionable_render_is_read_only(monkeypatch):
         button=lambda *args, **kwargs: False,
         checkbox=lambda *args, **kwargs: False,
         expander=lambda *args, **kwargs: nullcontext(),
+        popover=lambda *args, **kwargs: nullcontext(),
         warning=lambda *args, **kwargs: None,
     )
     patch_dashboard(monkeypatch, "st", fake_streamlit)

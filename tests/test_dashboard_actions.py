@@ -30,9 +30,11 @@ from ui.dashboard_lifecycle import (
     _mark_applied_and_notify,
     _open_active_applications,
     _poll_bulk_archive_task,
+    _record_past_application_and_notify,
     archive_job,
     archive_jobs,
     mark_applied,
+    record_past_application,
     start_bulk_archive,
 )
 from ui.dashboard_verification import (
@@ -313,6 +315,57 @@ def test_mark_applied_requires_rating_and_usable_tailored_cv(job):
     client = FakeClient()
     with pytest.raises(PersistenceError, match="Rate this listing and generate"):
         mark_applied(client, user_id="user-1", job_id=8, cv_version_id=2, job=job)
+    assert not client.writes
+
+
+def _expired_unresolved_job(job_id: int) -> DashboardJob:
+    """A rated listing the scraper marked expired, with an unresolved location and no tailored CV."""
+    return replace(
+        _dashboard_job(job_id, "Security Engineer"),
+        review_status="rated", fit_score=76, fit_assessment_id=job_id + 100,
+        availability_status="expired", location_eligibility="unclear",
+    )
+
+
+def test_expired_unresolved_listing_can_be_recorded_as_applied(monkeypatch):
+    client = FakeClient()
+    state = {}
+    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
+    job = _expired_unresolved_job(8)
+    assert not job.live_for_user and not job.actionable
+
+    with pytest.raises(PersistenceError, match="Rate this listing and generate"):
+        mark_applied(client, user_id="user-1", job_id=8, cv_version_id=2, job=job)
+    _record_past_application_and_notify(client, user_id="user-1", job_id=8, cv_version_id=2, job=job)
+
+    assert "application_action_error" not in state
+    assert state["applied_flash"] == f"{job.company} · {job.title} recorded as applied."
+    assert client.applications[0]["status"] == "applied"
+    assert all("jobs" not in path for _, path, _ in client.writes)
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        _job_ready_to_apply(8),
+        replace(_expired_unresolved_job(8), review_status="applied", application_status="applied"),
+        replace(_expired_unresolved_job(8), review_status="archived"),
+    ],
+    ids=["normal-flow-available", "already-applied", "archived"],
+)
+def test_record_past_application_only_covers_blocked_unapplied_listings(job):
+    client = FakeClient()
+    with pytest.raises(PersistenceError, match="Use Mark applied"):
+        record_past_application(client, user_id="user-1", job_id=8, cv_version_id=2, job=job)
+    assert not client.writes
+
+
+def test_record_past_application_rejects_a_mismatched_job():
+    client = FakeClient()
+    with pytest.raises(PersistenceError, match="Use Mark applied"):
+        record_past_application(
+            client, user_id="user-1", job_id=9, cv_version_id=2, job=_expired_unresolved_job(8),
+        )
     assert not client.writes
 
 
@@ -717,6 +770,8 @@ def test_archive_cards_hide_manual_preference_verification_controls(monkeypatch,
     patch_dashboard(monkeypatch, "st", SimpleNamespace(
         columns=lambda count: [context for _ in range(count if isinstance(count, int) else len(count))],
         container=lambda **_kwargs: context,
+        popover=lambda *_args, **_kwargs: context,
+        caption=lambda *_args, **_kwargs: None,
         button=lambda *_args, **_kwargs: False,
     ))
     patch_dashboard(monkeypatch, "_render_manual_language_control", lambda *_args, **_kwargs: calls.append("language"))
@@ -1001,6 +1056,8 @@ def test_archive_action_requests_a_full_rerun_when_membership_changes(monkeypatc
     patch_dashboard(monkeypatch, "st", SimpleNamespace(
         columns=lambda spec: [context for _ in range(spec if isinstance(spec, int) else len(spec))],
         container=lambda **_kwargs: context,
+        popover=lambda *_args, **_kwargs: context,
+        caption=lambda *_args, **_kwargs: None,
         button=lambda label, *, key, **_kwargs: key == "archive-89",
         rerun=lambda **kwargs: rerun_calls.append(kwargs) or (_ for _ in ()).throw(RuntimeError("rerun")),
     ))
