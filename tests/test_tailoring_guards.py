@@ -222,6 +222,29 @@ def test_g4_names_terms_from_the_candidates_own_evidence():
     assert "OWASP" in violations[0].message
 
 
+def test_g4_accepts_a_slash_shorthand_when_every_part_is_evidenced():
+    shorthand = plan(edits=[rewrite("role.example-corp.b04", "Wrote internal secure coding guidance for Python/TypeScript services.")])
+    assert check_plan(shorthand, CTX) == []
+    unsupported = plan(edits=[rewrite("role.example-corp.b04", "Wrote internal secure coding guidance for Python/Kubernetes services.")])
+    violations = check_plan(unsupported, CTX)
+    assert rules(violations) == {"G4"}
+    assert "Kubernetes" not in violations[0].message
+
+
+def test_g4_treats_uppercase_headline_words_the_cv_uses_in_lowercase_as_ordinary_words():
+    ordinary = plan(edits=[rewrite("headline.2", "VULNERABILITY MANAGEMENT | THREAT MODELING", ["headline.2"])])
+    assert "G4" not in rules(check_plan(ordinary, CTX))
+    tool = plan(edits=[rewrite("headline.2", "VULNERABILITY MANAGEMENT | KUBERNETES", ["headline.2"])])
+    assert "G4" in rules(check_plan(tool, CTX))
+
+
+def test_g1_order_violation_names_the_offending_ids():
+    order = ContainerOrder(container_id="role.example-corp", unit_ids=["role.example-corp", *[u.id for u in TEMPLATE.units if u.id.startswith("role.example-corp.b")][1:]])
+    [violation] = [v for v in check_plan(plan(orders=[order]), CTX) if "permutation" in v.message]
+    assert "not orderable here: role.example-corp;" in violation.message
+    assert "missing: role.example-corp.b01" in violation.message
+
+
 def test_g4_term_tokens():
     assert term_tokens("Introduced SAST in GitHub Actions with Tenable.sc and CI/CD for SHA-256. Python helps.") == [
         "SAST", "GitHub", "Actions", "Tenable.sc", "CI/CD", "SHA-256",

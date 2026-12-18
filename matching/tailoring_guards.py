@@ -241,7 +241,12 @@ def check_integrity(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
             add(order.container_id[:60], "order names an unknown container")
             continue
         if len(order.unit_ids) != len(set(order.unit_ids)) or sorted(order.unit_ids) != sorted(expected):
-            add(order.container_id, "order is not a complete permutation of the container's remaining units")
+            extra = [unit_id[:60] for unit_id in dict.fromkeys(order.unit_ids) if unit_id not in expected]
+            missing = [unit_id for unit_id in expected if unit_id not in order.unit_ids]
+            repeated = [unit_id[:60] for unit_id in dict.fromkeys(order.unit_ids) if order.unit_ids.count(unit_id) > 1]
+            details = [f"{label}: {', '.join(ids)}" for label, ids in (("not orderable here", extra), ("missing", missing), ("repeated", repeated)) if ids]
+            add(order.container_id, "order is not a complete permutation of the container's remaining units"
+                + (f" ({'; '.join(details)})" if details else ""))
 
     for container in template.containers:
         remaining = [b.id for b in container.bullets if b.id not in removed] + inserted.get(container.id, [])
@@ -375,6 +380,28 @@ def contains_term(text: str, term: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(term)}s(?![A-Za-z0-9])", text, re.IGNORECASE) is not None
 
 
+def supports_term(text: str, term: str) -> bool:
+    """contains_term, but a slash-joined term such as Python/GitLab is also
+    supported when every part is, so a shorthand for "Python and GitLab" passes."""
+
+    if contains_term(text, term):
+        return True
+    parts = term.split("/")
+    return len(parts) > 1 and all(parts) and all(contains_term(text, part) for part in parts)
+
+
+def is_ordinary_word(token: str, text: str) -> bool:
+    """An all-caps word (headlines are uppercase) that the text also uses as a
+    plain lowercase word, such as ANALYSIS for "gap analysis". Acronyms and tool
+    names never appear in lowercase, so they stay terms."""
+
+    if not (token.isalpha() and token.isupper()):
+        return False
+    word = token.lower()
+    stems = [word, word[:-1]] if word.endswith("s") and len(word) > 2 else [word]
+    return any(re.search(rf"(?<![A-Za-z0-9]){re.escape(stem)}s?(?![A-Za-z0-9])", text) for stem in stems)
+
+
 def proper_nouns(*texts: str) -> frozenset[str]:
     """Capitalized words that appear mid-sentence in any of the texts."""
 
@@ -398,11 +425,11 @@ def check_terms(texts: list[NewText], ctx: GuardContext) -> list[Violation]:
             continue
         evidence = "\n".join(item.evidence)
         for term in dict.fromkeys(term_tokens(item.text, known)):
-            if contains_term(evidence, term):
+            if supports_term(evidence, term) or is_ordinary_word(term, corpus):
                 continue
-            if contains_term(corpus, term):
+            if supports_term(corpus, term):
                 message = f"uses {term[:40]}, which its cited evidence does not state"
-            elif contains_term(ctx.job_description, term):
+            elif supports_term(ctx.job_description, term):
                 message = "uses a job-description term that the candidate's evidence does not contain"
             else:
                 message = "uses a term that appears nowhere in the candidate's evidence"

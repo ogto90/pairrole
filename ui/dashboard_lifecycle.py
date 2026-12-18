@@ -39,6 +39,7 @@ from .dashboard_data import (
     DashboardJob,
     can_apply_job,
     can_archive_job,
+    can_record_past_application,
 )
 
 _ARCHIVE_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="job-archive")
@@ -54,8 +55,13 @@ def transition_job_lifecycle(
     has_current_fit: bool = False,
     job: DashboardJob | None = None,
     update_session_state: bool = True,
+    record_past_application: bool = False,
 ) -> None:
-    """Persist a validated user-specific lifecycle action; never mutate jobs."""
+    """Persist a validated user-specific lifecycle action; never mutate jobs.
+
+    record_past_application lets "applied" be recorded for a listing the normal
+    apply flow blocks (expired, or eligibility unresolved); see can_record_past_application.
+    """
 
     def cleanup_archived_cv() -> None:
         if not isinstance(client, SupabaseRestClient):
@@ -80,7 +86,10 @@ def transition_job_lifecycle(
                 cleanup_archived_cv()
             return
         raise PersistenceError(f"This listing is already {target}.")
-    if target == "applied" and (job is None or job.id != job_id or not can_apply_job(job)):
+    if target == "applied" and record_past_application:
+        if job is None or job.id != job_id or not can_record_past_application(job):
+            raise PersistenceError("Use Mark applied for this listing instead.")
+    elif target == "applied" and (job is None or job.id != job_id or not can_apply_job(job)):
         raise PersistenceError("Rate this listing and generate a usable tailored CV before marking it applied.")
     if target == "undo_rejection":
         if target not in ALLOWED_TRANSITIONS.get(state, frozenset()) or not app:
@@ -263,6 +272,37 @@ def mark_applied(
         client, user_id=user_id, job_id=job_id, target="applied", cv_version_id=cv_version_id,
         job=job, has_current_fit=job.fit_score is not None,
     )
+
+
+def record_past_application(
+    client: SupabaseRestClient,
+    *,
+    user_id: str,
+    job_id: int,
+    cv_version_id: int,
+    job: DashboardJob,
+) -> None:
+    """Record an application already sent to a listing the normal apply flow blocks."""
+    transition_job_lifecycle(
+        client, user_id=user_id, job_id=job_id, target="applied", cv_version_id=cv_version_id,
+        job=job, has_current_fit=job.fit_score is not None, record_past_application=True,
+    )
+
+
+def _record_past_application_and_notify(
+    client: SupabaseRestClient,
+    *,
+    user_id: str,
+    job_id: int,
+    cv_version_id: int,
+    job: DashboardJob,
+) -> None:
+    try:
+        record_past_application(client, user_id=user_id, job_id=job_id, cv_version_id=cv_version_id, job=job)
+    except (PersistenceError, ValueError) as exc:
+        st.session_state["application_action_error"] = str(exc)
+        return
+    st.session_state["applied_flash"] = f"{job.company} · {job.title} recorded as applied."
 
 
 def _mark_applied_and_notify(

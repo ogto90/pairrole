@@ -57,6 +57,7 @@ from .dashboard_data import (
     DashboardJob,
     can_apply_job,
     can_generate_cv,
+    can_record_past_application,
     can_rerate_job,
     can_retry_pending_evidence,
     can_select_job,
@@ -65,6 +66,7 @@ from .dashboard_data import (
 )
 from .dashboard_lifecycle import (
     _mark_applied_and_notify,
+    _record_past_application_and_notify,
     archive_job,
     transition_job_lifecycle,
 )
@@ -668,6 +670,23 @@ def _render_lifecycle_actions(
             st.caption("To continue: add the full job description, rate it with your current profile, then generate a tailored CV.")
         else:
             st.caption("Generate a usable tailored CV before marking this listing as applied.")
+    elif can_record_past_application(job):
+        with columns[0]:
+            with st.popover(
+                "Record application", use_container_width=True,
+                disabled=disabled or application_action_blocked,
+            ):
+                st.caption(
+                    "Already applied? Record it here. This skips the open-listing, preference "
+                    "and tailored-CV checks, and only records that you applied."
+                )
+                if st.button("Record as applied", key=f"record-applied-{job.id}", disabled=disabled):
+                    _record_past_application_and_notify(
+                        client, user_id=user_id, job_id=job.id, cv_version_id=cv_version_id, job=job,
+                    )
+                    if "application_action_error" in st.session_state:
+                        st.rerun(scope="fragment")
+                    _reload_app()
     if allow_archive and can_archive_state(state):
         with columns[1]:
             if job.tailored_artifact_available:
