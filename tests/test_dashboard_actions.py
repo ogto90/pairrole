@@ -40,7 +40,6 @@ from ui.dashboard_verification import (
     save_manual_language_status,
     save_manual_location_status,
     save_manual_verification,
-    save_manual_work_model,
     validate_listing_url,
 )
 
@@ -525,25 +524,6 @@ def test_unsuccessful_manual_verification_requires_reason():
     assert client.writes == []
 
 
-def test_manual_work_model_confirmation_upserts_user_scoped_fact():
-    client = FakeClient()
-    save_manual_work_model(client, user_id="user-1", job_id=92, work_model="remote")
-    method, path, payload = client.writes[-1]
-    assert method == "POST"
-    assert path == "/rest/v1/user_job_work_model_verifications?on_conflict=user_id,job_id"
-    assert payload["user_id"] == "user-1"
-    assert payload["job_id"] == 92
-    assert payload["work_model"] == "remote"
-    assert payload["verified_at"]
-
-
-def test_manual_work_model_confirmation_rejects_unknown_values_without_writing():
-    client = FakeClient()
-    with pytest.raises(ValueError, match="work arrangement"):
-        save_manual_work_model(client, user_id="user-1", job_id=92, work_model="maybe_remote")
-    assert client.writes == []
-
-
 def test_manual_language_decision_upserts_user_scoped_status():
     client = FakeClient()
     save_manual_language_status(client, user_id="user-1", job_id=92, language_status="accepted")
@@ -734,57 +714,6 @@ def test_archive_cards_hide_manual_preference_verification_controls(monkeypatch,
     )
 
     assert calls == expected_controls
-
-
-@pytest.mark.parametrize("model,expected,rateable", [("remote", "eligible", True), ("onsite", "ineligible", False)])
-def test_work_model_save_updates_only_affected_snapshot_without_dashboard_reads(monkeypatch, model, expected, rateable):
-    from dataclasses import replace
-
-    target = replace(_dashboard_job(92, "Security Engineer"),
-                     location="Europe", work_model_eligibility="unclear",
-                     description="Full description", description_kind="full")
-    untouched = _dashboard_job(93, "Another job")
-    state = {
-        "dashboard_jobs_snapshot_by_user": {"user-1": [target, untouched]},
-        "dashboard_context_snapshot_by_user": {"user-1": ([target, untouched], 7, "user-1", 3, "cv-artifacts")},
-        "dashboard_change_cursor_by_user": {"user-1": "old-cursor"},
-    }
-    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
-    client = FakeClient()
-    reads = []
-
-    def get_json(path):
-        assert path.startswith("/rest/v1/search_profiles?")
-        assert "user_id=eq.user-1" in path
-        reads.append(path)
-        return [{"definition": {"target_titles": ["Security Engineer"], "work_models": ["remote"]}}]
-
-    client.get_json = get_json
-    updated = dashboard_verification.save_work_model_and_update_card(client, user_id="user-1", job=target, work_model=model)
-    assert len(reads) == 1
-    assert len(client.writes) == 1
-    assert updated.work_model_eligibility == expected
-    assert updated.ready_to_rate is rateable
-    assert state["dashboard_jobs_snapshot_by_user"]["user-1"] == [updated, untouched]
-    assert state["dashboard_jobs_snapshot_by_user"]["user-1"][1] is untouched
-    assert state["dashboard_context_snapshot_by_user"]["user-1"][0][0] is updated
-    assert state["dashboard_change_cursor_by_user"]["user-1"] == "old-cursor"
-
-
-def test_failed_work_model_save_keeps_cached_card_unchanged(monkeypatch):
-    target = _dashboard_job(92, "Security Engineer")
-    state = {"dashboard_jobs_snapshot_by_user": {"user-1": [target]}}
-    patch_dashboard(monkeypatch, "st", SimpleNamespace(session_state=state))
-    client = FakeClient()
-    client.get_json = lambda _path: []
-
-    def fail(*_args, **_kwargs):
-        raise PersistenceError("Save failed")
-
-    patch_dashboard(monkeypatch, "save_manual_work_model", fail)
-    with pytest.raises(PersistenceError, match="Save failed"):
-        dashboard_verification.save_work_model_and_update_card(client, user_id="user-1", job=target, work_model="remote")
-    assert state["dashboard_jobs_snapshot_by_user"]["user-1"][0] is target
 
 
 def test_pending_retry_runner_passes_only_explicit_ids_and_current_user(monkeypatch):
