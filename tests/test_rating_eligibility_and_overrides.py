@@ -11,9 +11,8 @@ from ui.manual_jd import rate_job_with_manual_jd
 
 
 @pytest.mark.parametrize("work_model", [("remote"), ("onsite"), (None)])
-def test_rating_no_longer_requires_work_model_confirmation(work_model):
+def test_rating_ignores_retired_work_model_confirmations(work_model):
     client = FakeManualClient()
-    client.job["remote_scope"] = None
     original = client.get_json
     legacy_reads = []
 

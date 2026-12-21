@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from matching.candidate_profile_persistence import PersistenceError, SupabaseRestClient
+from matching.job_eligibility import PREFERENCE_OVERRIDE_FIELDS
 
-PREFERENCE_FIELDS = frozenset({"role", "location", "employment_type", "seniority"})
+PREFERENCE_FIELDS = PREFERENCE_OVERRIDE_FIELDS
 
 
 def load_preference_overrides(

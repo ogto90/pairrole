@@ -18,6 +18,9 @@ ROLE_UNRELATED = "unrelated"
 ROLE_EXCLUDED = "excluded"
 ROLE_UNCLEAR = "unclear"
 
+# Preferences a user can accept for one listing without changing the SearchProfile.
+PREFERENCE_OVERRIDE_FIELDS = frozenset({"role", "location", "work_model", "employment_type", "seniority"})
+
 COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "Austria": ("Austria", "AT", "Vienna"), "Belgium": ("Belgium", "BE"), "Bulgaria": ("Bulgaria", "BG"),
     "Croatia": ("Croatia", "HR"), "Cyprus": ("Cyprus", "CY"), "Czechia": ("Czechia", "Czech Republic", "CZ"),
@@ -106,6 +109,7 @@ class JobEligibility:
         return (
             self.role == ROLE_TARGET_MATCH
             and self.location == "eligible"
+            and self.work_model == "eligible"
             and self.employment_type == "eligible"
             and self.seniority == "eligible"
         )
@@ -359,8 +363,9 @@ def _work_model_status(
         title=title, location=location, remote_scope=remote_scope, description=description
     )
     if model == "unknown":
-        return "unclear", "The listing does not establish its work model."
-    if model in accepted:
+        return "unclear", "The listing does not say whether the role is remote, hybrid or on-site."
+    # Employee choice includes every arrangement, so it satisfies any preference.
+    if model == "flexible" or model in accepted:
         return "eligible", "The listing's work model matches the configured preferences."
     accepted_label = ", ".join(sorted(accepted))
     return "ineligible", f"The listing is {model}; the profile accepts {accepted_label}."
@@ -570,7 +575,10 @@ def assess_discovered_job(
     full_description = description or ""
     is_full_description = is_usable_full_job_description(full_description)
     role = classify_role(title, profile, full_description, full_description=is_full_description)
-    work_model_status, work_model_reason = "eligible", "Work arrangement is reviewed from the listing by the user."
+    work_model_status, work_model_reason = _work_model_status(
+        location or "", remote_scope or "", full_description, definition, title,
+        verified_work_model=verified_work_model,
+    )
     location_status, location_reason = _location_status(
         location, remote_scope, full_description, definition, title,
     )
@@ -594,14 +602,14 @@ def assess_discovered_job(
     seniority_status, seniority_reason = _seniority_status(title, definition)
     # A per-listing approval affects only the selected preferences and never
     # changes the user's global SearchProfile.
-    accepted_overrides = set(preference_overrides) & {
-        "role", "location", "employment_type", "seniority"
-    }
+    accepted_overrides = set(preference_overrides) & PREFERENCE_OVERRIDE_FIELDS
     for field in accepted_overrides:
         if field == "role" and role == ROLE_TARGET_ADJACENT:
             role = ROLE_TARGET_MATCH
         elif field == "location":
             location_status, location_reason = "eligible", "Location accepted for this listing despite saved preferences."
+        elif field == "work_model":
+            work_model_status, work_model_reason = "eligible", "Work model accepted for this listing despite saved preferences."
         elif field == "employment_type":
             employment_status, employment_reason = "eligible", "Employment type accepted for this listing despite saved preferences."
         elif field == "seniority":

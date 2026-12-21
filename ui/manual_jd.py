@@ -23,7 +23,11 @@ from matching.holistic_matcher import (
     evaluate_holistic_match,
     evaluation_fingerprint,
 )
-from matching.job_eligibility import assess_discovered_job, detected_employment_types
+from matching.job_eligibility import (
+    PREFERENCE_OVERRIDE_FIELDS,
+    assess_discovered_job,
+    detected_employment_types,
+)
 from matching.job_metadata_overrides import get_job_metadata_override, resolve_effective_job_metadata
 
 MIN_MANUAL_JD_CHARS = 200
@@ -312,11 +316,11 @@ def rate_job_with_manual_jd(
             raise ManualJDOperationError("Invalid saved listing review decision; no Fit call was made.", jd_saved=False)
         preference_overrides = set()
         if preference_rows:
-            allowed = {"role", "location", "employment_type", "seniority"}
+            allowed = PREFERENCE_OVERRIDE_FIELDS
             saved = preference_rows[0]["overridden_preferences"]
             if any(not isinstance(value, str) for value in saved):
                 raise ManualJDOperationError("Invalid saved listing review decision; no Fit call was made.", jd_saved=False)
-            if set(saved) - allowed - {"work_model", "language"}:
+            if set(saved) - allowed - {"language"}:
                 raise ManualJDOperationError("Invalid saved listing review decision; no Fit call was made.", jd_saved=False)
             preference_overrides = set(saved) & allowed
         eligibility = assess_discovered_job(
@@ -330,18 +334,27 @@ def rate_job_with_manual_jd(
             verified_location_status=location_rows[0]["location_status"] if location_rows else None,
             preference_overrides=preference_overrides,
         )
+        unclear_preferences = [
+            label for field, status, label in (
+                ("location", eligibility.location, "location"),
+                ("work_model", eligibility.work_model, "work model"),
+            )
+            if status == "unclear" and field not in preference_overrides
+        ]
         if (
             not eligibility.actionable
-            and "location" not in preference_overrides
-            and eligibility.location == "unclear"
+            and unclear_preferences
             and eligibility.role in {"target_match", "target_adjacent"}
+            and "ineligible" not in {eligibility.location, eligibility.work_model}
             and eligibility.employment_type == "eligible"
             and eligibility.seniority == "eligible"
         ):
             _save_job_description(client, job_id=job_id, row=row, text=text)
+            subject = " and ".join(unclear_preferences)
+            verb = "need" if len(unclear_preferences) > 1 else "needs"
             raise ManualJDReviewRequired(
-                "The job description was saved, but Fit was not run because the location still needs your review. "
-                "Use Accept for this listing to approve a one-listing location exception, then choose Rate job. "
+                f"The job description was saved, but Fit was not run because the {subject} still {verb} your review. "
+                f"Use Accept for this listing to approve a one-listing {subject} exception, then choose Rate job. "
                 "Your saved global preferences will not change."
             )
         if eligibility.employment_type == "ineligible":

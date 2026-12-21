@@ -100,7 +100,9 @@ def test_manual_location_decision_resolves_only_unclear_location():
     assert base.location == "eligible"
     assert approved.location == "eligible"
     assert rejected.location == "ineligible"
-    assert approved.work_model == base.work_model == "eligible"
+    # "Vienna" alone does not say the role is remote, so it needs review.
+    assert approved.work_model == base.work_model == "unclear"
+    assert not approved.actionable
 
 
 def test_user_approved_location_overrides_geography_but_not_work_model():
@@ -116,7 +118,8 @@ def test_user_approved_location_overrides_geography_but_not_work_model():
         description="", profile=p, verified_location_status="accepted",
     )
     assert onsite.location == "eligible"
-    assert onsite.work_model == "eligible"
+    assert onsite.work_model == "ineligible"
+    assert not onsite.actionable
     onsite = assess_discovered_job(title="Security Lead", location="Rome, Italy", remote_scope="On-site", description="", profile=p)
     assert onsite.location == "eligible"
 
@@ -132,10 +135,14 @@ def test_per_listing_override_only_bypasses_the_selected_preference():
     )
     baseline = assess_discovered_job(**args)
     accepted = assess_discovered_job(**args, preference_overrides=["location"])
+    both = assess_discovered_job(**args, preference_overrides=["location", "work_model"])
     assert baseline.location == "ineligible"
-    assert baseline.work_model == "eligible"
+    assert baseline.work_model == "ineligible"
     assert accepted.location == "eligible"
-    assert accepted.work_model == "eligible"
+    assert accepted.work_model == "ineligible"
+    assert not accepted.actionable
+    assert both.work_model == "eligible"
+    assert both.actionable
     assert p["definition"]["allowed_regions"] == ["Europe"]
 
 

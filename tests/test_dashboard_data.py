@@ -118,11 +118,24 @@ def test_per_listing_preference_override_is_applied_and_retained_on_card():
     )[0]
     assert row.preference_override_fields == ("location",)
     assert row.location_eligibility == "eligible"
-    assert row.work_model_eligibility == "eligible"
+    # Accepting the location does not accept the on-site work model too.
+    assert row.work_model_eligibility == "ineligible"
+    assert not row.actionable
+    both = merge_dashboard_rows(
+        source, [], [], search_profile=profile,
+        preference_overrides=[{
+            "job_id": 44, "overridden_preferences": ["location", "work_model"],
+            "is_active": True, "updated_at": "2026-10-31T12:00:00Z",
+        }],
+    )[0]
+    assert both.preference_override_fields == ("location", "work_model")
+    assert both.work_model_eligibility == "eligible"
+    assert both.actionable
     assert profile["definition"]["allowed_regions"] == ["Europe"]
+    assert profile["definition"]["work_models"] == ["remote"]
 
 
-def test_language_and_work_model_never_block_actionability_and_role_override_is_scoped():
+def test_language_never_blocks_but_work_model_does_and_overrides_are_scoped():
     profile = {"definition": {
         "target_titles": ["Software Engineer"],
         "target_adjacent_terms": ["Security Enhancements"],
@@ -136,17 +149,23 @@ def test_language_and_work_model_never_block_actionability_and_role_override_is_
         "description_kind": "full", "availability_status": "active",
     }
     baseline = merge_dashboard_rows([row], [], [], search_profile=profile)[0]
-    accepted = merge_dashboard_rows(
-        [row], [], [], search_profile=profile,
-        preference_overrides=[{
-            "job_id": 45, "overridden_preferences": ["role"], "is_active": True,
-            "updated_at": "2026-11-02T10:00:00Z",
-        }],
-    )[0]
+    def with_overrides(*fields):
+        return merge_dashboard_rows(
+            [row], [], [], search_profile=profile,
+            preference_overrides=[{
+                "job_id": 45, "overridden_preferences": list(fields), "is_active": True,
+                "updated_at": "2026-11-02T10:00:00Z",
+            }],
+        )[0]
+    role_only = with_overrides("role")
+    accepted = with_overrides("role", "work_model")
     assert baseline.role_eligibility == "target_adjacent"
-    assert baseline.language_eligibility == baseline.work_model_eligibility == "eligible"
+    assert baseline.language_eligibility == "eligible"
+    assert baseline.work_model_eligibility == "ineligible"
     assert not baseline.actionable
-    assert accepted.role_eligibility == "target_match"
+    assert role_only.role_eligibility == "target_match"
+    assert not role_only.actionable
+    assert role_only.decision.primary_reason_code == "work_model_incompatible"
     assert accepted.actionable
 
 
@@ -389,7 +408,7 @@ def test_user_location_decision_resolves_only_location_and_is_user_scoped():
     assert rejected.location_eligibility == "ineligible"
 
 
-def test_manual_work_model_confirmation_rechecks_profile_and_makes_compatible_job_rateable():
+def test_city_only_listing_needs_work_model_acceptance_before_it_is_rateable():
     full_description = """English required. Responsibilities:
     Build secure product architecture and advise engineering groups during early feature planning.
     Assess application risks, threat scenarios, and control gaps across customer-facing services.
@@ -404,30 +423,40 @@ def test_manual_work_model_confirmation_rechecks_profile_and_makes_compatible_jo
     Support incident investigations involving application behavior, customer data, or exposed credentials.
     Explain security tradeoffs clearly while balancing usability, resilience, and delivery constraints.
     Collaborate across distributed teams to strengthen secure development habits and shared ownership."""
-    merged = merge_dashboard_rows(
-        [{
+    rows = [{
             "id": 92, "source": "ashby", "company": "Staffbase",
             "title": "Senior Product Security Engineer", "location": "Vienna, Austria",
             "remote_scope": None, "source_url": "https://example.test/staffbase/92",
             "description": full_description,
             "description_kind": "full", "availability_status": "active",
-        }],
-        [], [],
-        search_profile={"definition": {
-            "target_titles": ["Senior Product Security Engineer"],
-            "work_models": ["remote"], "allowed_regions": ["Austria", "Europe"],
-            "accepted_languages": ["English"],
-            "eligibility_constraints": {"remote_scope": "Austria/Europe"},
-        }},
+        }]
+    profile = {"definition": {
+        "target_titles": ["Senior Product Security Engineer"],
+        "work_models": ["remote"], "allowed_regions": ["Austria", "Europe"],
+        "accepted_languages": ["English"],
+        "eligibility_constraints": {"remote_scope": "Austria/Europe"},
+    }}
+    # Rating ignores the retired work-model table, so the dashboard must too:
+    # otherwise the card would offer Rate job and rating would then refuse it.
+    unresolved = merge_dashboard_rows(
+        rows, [], [], search_profile=profile,
         work_model_verifications=[{
             "job_id": 92, "work_model": "remote", "verified_at": "2026-10-08T10:00:00Z",
         }],
-    )
-    assert len(merged) == 1
-    assert merged[0].verified_work_model == "remote"
-    assert merged[0].work_model_eligibility == "eligible"
-    assert merged[0].actionable
-    assert merged[0].ready_to_rate
+    )[0]
+    assert unresolved.work_model_eligibility == "unclear"
+    assert not unresolved.actionable
+    assert not unresolved.ready_to_rate
+    assert unresolved.decision.primary_reason_code == "work_model_unclear"
+    assert unresolved.pending_category == "Work model unclear"
+
+    accepted = merge_dashboard_rows(
+        rows, [], [], search_profile=profile,
+        preference_overrides=[{"job_id": 92, "overridden_preferences": ["work_model"], "is_active": True}],
+    )[0]
+    assert accepted.work_model_eligibility == "eligible"
+    assert accepted.actionable
+    assert accepted.ready_to_rate
 
 
 def test_manual_failed_verification_reason_remains_visible_in_pending():
@@ -691,10 +720,12 @@ def test_preference_mismatches_are_reviewable_only_in_archive_secondary_cohort()
     unknown = replace(job(54, score=None), work_model_eligibility="unclear", work_model_reason="Work model not stated.")
     rows = [hybrid, location, language, unknown]
 
-    assert {row.id for row in filter_dashboard_jobs(rows, review_status="Unaddressed")} == {51, 53, 54}
-    assert [row.id for row in filter_dashboard_jobs(rows, review_status="Archive", archive_category_filter="Preference mismatches")] == [52]
-    assert {row.id for row in filter_dashboard_jobs(rows, review_status="Pending / unresolved")} == set()
-    assert hybrid.decision.state == "jd_required"
+    assert {row.id for row in filter_dashboard_jobs(rows, review_status="Unaddressed")} == {53}
+    assert [row.id for row in filter_dashboard_jobs(rows, review_status="Archive", archive_category_filter="Preference mismatches")] == [51, 52]
+    assert {row.id for row in filter_dashboard_jobs(rows, review_status="Pending / unresolved")} == {54}
+    assert hybrid.decision.primary_reason_code == "work_model_incompatible"
+    assert unknown.decision.primary_reason_code == "work_model_unclear"
+    assert unknown.decision.primary_reason_label == "Work model unclear"
     assert location.decision.primary_reason_detail == "Candidates must be based in Poland."
     assert language.decision.primary_reason_code == "full_jd_required"
     assert all(can_archive_job(row) for row in rows)

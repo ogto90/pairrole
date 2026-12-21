@@ -21,7 +21,7 @@ from matching.candidate_profile_persistence import PersistenceError, SupabaseRes
 # Bump when eligibility/decision logic changes. The database compares stored
 # summaries with the value written by sync_summary_algorithm_version(), so a bump
 # marks every summary stale and the background rebuild refreshes them.
-SUMMARY_ALGORITHM_VERSION = 4
+SUMMARY_ALGORITHM_VERSION = 5
 PAGE_SIZE = 50
 _SYNCED_ALGORITHM_VERSION_TARGETS: set[str] = set()
 DETAIL_FIELDS = {"description", "fit_strengths", "fit_gaps", "fit_job_snapshot"}
@@ -43,9 +43,9 @@ SUMMARY_CARD_FIELDS = {
     "employment_type_decision", "location_checked_at", "employment_type",
     "preference_override_fields", "preference_override_at", "description_kind",
     "is_manual", "role_eligibility", "location_eligibility",
-    "employment_type_eligibility", "seniority_eligibility",
-    "eligibility_reason", "role_reason", "location_reason",
-    "employment_type_reason", "seniority_reason",
+    "work_model_eligibility", "employment_type_eligibility", "seniority_eligibility",
+    "eligibility_reason", "role_reason", "location_reason", "work_model_reason",
+    "employment_type_reason", "seniority_reason", "verified_work_model",
     "metadata_quality_issues", "description_available", "fit_fingerprint",
     "posting_language",
 }
@@ -127,10 +127,12 @@ def summary_input_fingerprint(job: Any, *, job_updated_at: str, profile_revision
             "availability_status": job.availability_status,
             "fit_fingerprint": job.fit_fingerprint,
             "eligibility": [job.role_eligibility, job.location_eligibility,
-                job.employment_type_eligibility, job.seniority_eligibility],
+                job.work_model_eligibility, job.employment_type_eligibility,
+                job.seniority_eligibility],
             "metadata_override": job.metadata_override,
             "verification": [job.user_verification_status, job.verified_location_status,
-                job.verified_employment_type, job.employment_type_decision],
+                job.verified_work_model, job.verified_employment_type,
+                job.employment_type_decision],
         },
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()

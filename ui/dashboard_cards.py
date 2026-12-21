@@ -119,6 +119,8 @@ def _listing_acceptance_fields(job: DashboardJob) -> tuple[str, ...]:
         fields.append("role")
     if job.location_eligibility in {"unclear", "ineligible"} and "location" not in accepted:
         fields.append("location")
+    if job.work_model_eligibility in {"unclear", "ineligible"} and "work_model" not in accepted:
+        fields.append("work_model")
     if job.employment_type_eligibility in {"unclear", "ineligible"} and "employment_type" not in accepted:
         fields.append("employment_type")
     if job.seniority_eligibility in {"unclear", "ineligible"} and "seniority" not in accepted:
@@ -383,6 +385,7 @@ def _render_job(
                 detail = {
                     "role": job.role_reason,
                     "location": job.location_reason,
+                    "work_model": job.work_model_reason,
                     "employment_type": job.employment_type_reason,
                     "seniority": job.seniority_reason,
                 }.get(field)

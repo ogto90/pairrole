@@ -494,9 +494,22 @@ def test_manual_jd_is_saved_for_review_when_location_preference_blocks_fit():
     assert not any(write[0] == "POST" and write[1].startswith("/rest/v1/job_match_assessments") for write in client.writes)
     assert ai.calls == 0
 
+    # A city-only listing establishes neither an allowed location nor remote
+    # work, so accepting the location alone still leaves the work model open.
     client.preference_overrides = [{
         "user_id": "user-1", "job_id": 8,
         "overridden_preferences": ["location"], "is_active": True,
+    }]
+    with pytest.raises(ManualJDReviewRequired, match="the work model still needs your review"):
+        rate_job_with_manual_jd(
+            client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
+            job_id=8, jd_text=VALID_JD, ai_client=ai,
+        )
+    assert ai.calls == 0
+
+    client.preference_overrides = [{
+        "user_id": "user-1", "job_id": 8,
+        "overridden_preferences": ["location", "work_model"], "is_active": True,
     }]
     result = rate_job_with_manual_jd(
         client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
@@ -504,6 +517,39 @@ def test_manual_jd_is_saved_for_review_when_location_preference_blocks_fit():
     )
     assert result["fit_score"] == 76
     assert ai.calls == 1
+
+
+def test_manual_jd_that_states_remote_work_resolves_an_unknown_work_model():
+    client = FakeManualClient()
+    client.job["remote_scope"] = None
+    ai = FakeAI()
+    result = rate_job_with_manual_jd(
+        client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
+        job_id=8, jd_text="This is a fully remote role. " + VALID_JD, ai_client=ai,
+    )
+    assert result["fit_score"] == 67
+    assert ai.calls == 1
+
+
+def test_manual_jd_for_an_onsite_role_is_blocked_unless_the_work_model_is_accepted():
+    client = FakeManualClient()
+    client.job["remote_scope"] = "On-site"
+    ai = FakeAI()
+    with pytest.raises(ManualJDOperationError, match="not eligible for Fit") as error:
+        rate_job_with_manual_jd(
+            client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
+            job_id=8, jd_text=VALID_JD, ai_client=ai,
+        )
+    assert not isinstance(error.value, ManualJDReviewRequired)
+    assert ai.calls == 0
+    client.preference_overrides = [{
+        "user_id": "user-1", "job_id": 8,
+        "overridden_preferences": ["work_model"], "is_active": True,
+    }]
+    assert rate_job_with_manual_jd(
+        client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
+        job_id=8, jd_text=VALID_JD, ai_client=ai,
+    )["fit_score"] == 67
 
 
 def test_unapproved_location_mismatch_saves_jd_for_review_but_blocks_rating():
