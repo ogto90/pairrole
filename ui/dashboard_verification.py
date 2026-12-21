@@ -1,4 +1,4 @@
-"""Manual verification of listing metadata (work model, location, language, URL)."""
+"""Manual verification of listing metadata (location, language, URL)."""
 
 from __future__ import annotations
 
@@ -22,8 +22,6 @@ from .dashboard_context import (
     _get_rows,
     _record_dashboard_lifecycle_override,
     _refresh_listing_summary_after_action,
-    get_dashboard_jobs_snapshot,
-    save_dashboard_jobs_snapshot,
 )
 from .dashboard_data import (
     DashboardJob,
@@ -31,36 +29,6 @@ from .dashboard_data import (
 from .dashboard_lifecycle import (
     archive_job,
 )
-
-
-def save_work_model_and_update_card(
-    client: SupabaseRestClient, *, user_id: str, job: DashboardJob, work_model: str
-) -> DashboardJob:
-    """Save the fact and recompute this card without reloading dashboard data."""
-    profiles = _get_rows(client, "search_profiles", {
-        "select": "id,definition", "user_id": f"eq.{user_id}",
-        "is_active": "eq.true", "limit": "2",
-    })
-    eligibility = assess_discovered_job(
-        title=job.title, location=job.location, remote_scope=job.remote_scope,
-        description=job.description, profile=profiles[0] if len(profiles) == 1 else None,
-        manual=job.is_manual, employment_type=job.employment_type,
-        description_kind=job.description_kind, verified_work_model=work_model,
-    )
-    fields = {"verified_work_model": work_model, "eligibility_reason": eligibility.reason}
-    for name in ("role", "location", "work_model", "language", "employment_type", "seniority"):
-        fields[f"{name}_eligibility"] = getattr(eligibility, name)
-        fields[f"{name}_reason"] = getattr(eligibility, f"{name}_reason")
-    save_manual_work_model(client, user_id=user_id, job_id=job.id, work_model=work_model)
-    updated = replace(job, **fields, work_model_checked_at=datetime.now(UTC).isoformat())
-    jobs = get_dashboard_jobs_snapshot(user_id)
-    if jobs is not None:
-        rows = [updated if row.id == job.id else row for row in jobs]
-        save_dashboard_jobs_snapshot(user_id, rows)
-        contexts = st.session_state.get("dashboard_context_snapshot_by_user", {})
-        if user_id in contexts:
-            contexts[user_id] = (rows, *contexts[user_id][1:])
-    return updated
 
 
 def save_manual_verification(
@@ -94,36 +62,6 @@ def save_manual_verification(
         message = str(exc).lower()
         if "user_job_verifications" in message and any(code in message for code in ("pgrst205", "42p01", "404")):
             raise PersistenceError("Manual verification is not set up in Supabase yet. Apply the latest migration, then reload.") from exc
-        raise
-
-
-def save_manual_work_model(
-    client: SupabaseRestClient,
-    *,
-    user_id: str,
-    job_id: int,
-    work_model: str,
-) -> None:
-    """Persist a user-confirmed work arrangement without changing job-wide data."""
-    allowed = {"remote", "hybrid", "onsite", "flexible"}
-    if work_model not in allowed:
-        raise ValueError("Choose a supported work arrangement.")
-    try:
-        client.json_request(
-            "POST",
-            "/rest/v1/user_job_work_model_verifications?on_conflict=user_id,job_id",
-            {
-                "user_id": user_id,
-                "job_id": job_id,
-                "work_model": work_model,
-                "verified_at": datetime.now(UTC).isoformat(),
-            },
-            prefer="resolution=merge-duplicates,return=minimal",
-        )
-    except PersistenceError as exc:
-        message = str(exc).lower()
-        if "user_job_work_model_verifications" in message and any(code in message for code in ("pgrst205", "42p01", "404")):
-            raise PersistenceError("Manual work-model resolution needs the latest Supabase migration. Apply it, then reload.") from exc
         raise
 
 
@@ -317,41 +255,6 @@ def _manual_verification_control(
         return
     with output.container():
         _render_manual_verification_control(job, client, user_id=user_id, disabled=disabled)
-
-
-def _render_manual_work_model_control(
-    job: DashboardJob,
-    client: SupabaseRestClient,
-    *,
-    user_id: str,
-    disabled: bool,
-) -> None:
-    if job.work_model_eligibility != "unclear" or st.session_state.get("work_model_verification_unavailable"):
-        return
-    with st.form(f"manual-work-model-form-{job.id}"):
-        st.caption("Checked the listing? Record the work arrangement it actually offers.")
-        work_model = st.selectbox(
-            "Work arrangement",
-            ["Remote", "Hybrid", "On-site", "Flexible / employee choice"],
-            key=f"manual-work-model-choice-{job.id}",
-        )
-        submitted = st.form_submit_button("Save work model", disabled=disabled)
-    if not submitted:
-        return
-    value = {
-        "Remote": "remote",
-        "Hybrid": "hybrid",
-        "On-site": "onsite",
-        "Flexible / employee choice": "flexible",
-    }[work_model]
-    try:
-        save_work_model_and_update_card(client, user_id=user_id, job=job, work_model=value)
-    except (PersistenceError, ValueError) as exc:
-        st.error(f"Could not save the work model: {exc}")
-        return
-    _refresh_listing_summary_after_action(client, user_id=user_id, job_id=job.id)
-    st.session_state["manual_work_model_flash"] = f"{job.company} · {job.title}: work model saved."
-    st.rerun(scope="fragment")
 
 
 def _render_manual_verification_control(
