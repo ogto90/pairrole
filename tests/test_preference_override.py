@@ -38,7 +38,7 @@ def test_override_write_is_per_user_and_validates_selected_fields():
     assert path.endswith("?on_conflict=user_id,job_id")
     assert payload["user_id"] == "user-a"
     assert payload["job_id"] == 12
-    assert payload["overridden_preferences"] == ["location", "role"]
+    assert payload["overridden_preferences"] == ["location", "role", "work_model"]
     assert prefer == "resolution=merge-duplicates,return=minimal"
     with pytest.raises(ValueError):
         save_preference_override(client, user_id="user-a", job_id=12, fields=["unknown"])

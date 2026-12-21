@@ -736,8 +736,8 @@ def test_archive_cards_hide_manual_preference_verification_controls(monkeypatch,
     assert calls == expected_controls
 
 
-@pytest.mark.parametrize("model,expected", [("remote", "eligible"), ("onsite", "eligible")])
-def test_work_model_save_updates_only_affected_snapshot_without_dashboard_reads(monkeypatch, model, expected):
+@pytest.mark.parametrize("model,expected,rateable", [("remote", "eligible", True), ("onsite", "ineligible", False)])
+def test_work_model_save_updates_only_affected_snapshot_without_dashboard_reads(monkeypatch, model, expected, rateable):
     from dataclasses import replace
 
     target = replace(_dashboard_job(92, "Security Engineer"),
@@ -764,7 +764,7 @@ def test_work_model_save_updates_only_affected_snapshot_without_dashboard_reads(
     assert len(reads) == 1
     assert len(client.writes) == 1
     assert updated.work_model_eligibility == expected
-    assert updated.ready_to_rate
+    assert updated.ready_to_rate is rateable
     assert state["dashboard_jobs_snapshot_by_user"]["user-1"] == [updated, untouched]
     assert state["dashboard_jobs_snapshot_by_user"]["user-1"][1] is untouched
     assert state["dashboard_context_snapshot_by_user"]["user-1"][0][0] is updated

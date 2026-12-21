@@ -16,7 +16,11 @@ from typing import Any
 
 from matching.application_lifecycle import CLOSED_STATES, lifecycle_state
 from matching.job_description import classify_job_description
-from matching.job_eligibility import assess_discovered_job, detected_employment_types
+from matching.job_eligibility import (
+    PREFERENCE_OVERRIDE_FIELDS,
+    assess_discovered_job,
+    detected_employment_types,
+)
 from matching.job_metadata_overrides import (
     effective_metadata_issues,
     resolve_effective_job_metadata,
@@ -164,6 +168,7 @@ class DashboardJob:
         return (
             self.role_eligibility == "target_match"
             and self.location_eligibility == "eligible"
+            and self.work_model_eligibility == "eligible"
             and self.employment_type_eligibility == "eligible"
             and self.seniority_eligibility == "eligible"
         )
@@ -389,7 +394,7 @@ def merge_dashboard_rows(
         preference_override = latest_preference_overrides.get(job_id)
         preference_override_fields = tuple(sorted(
             set(preference_override.get("overridden_preferences") or [])
-            & {"role", "location", "employment_type", "seniority"}
+            & PREFERENCE_OVERRIDE_FIELDS
         )) if preference_override and preference_override.get("is_active") else ()
         current_fingerprint = (current_fit_fingerprints or {}).get(job_id)
         assessment = (
@@ -445,7 +450,6 @@ def merge_dashboard_rows(
             manual=is_manual,
             employment_type=row.get("employment_type"),
             description_kind=description_kind,
-            verified_work_model=(work_model_verification or {}).get("work_model"),
             verified_language=(language_verification or {}).get("language_status"),
             verified_location_status=(location_verification or {}).get("location_status"),
             verified_employment_type_status=(employment_verification or {}).get("decision") if employment_decision_matches else None,
@@ -640,6 +644,7 @@ def dashboard_decision(job: DashboardJob) -> DashboardDecision:
 
     incompatibilities = (
         (job.location_eligibility, "location_incompatible", "Location not compatible", job.location_reason),
+        (job.work_model_eligibility, "work_model_incompatible", _work_model_label(job.work_model_reason), job.work_model_reason),
         (job.employment_type_eligibility, "employment_type_incompatible", _employment_label(job.employment_type_reason), job.employment_type_reason),
         (job.seniority_eligibility, "seniority_incompatible", "Seniority not compatible", job.seniority_reason),
     )
@@ -661,6 +666,7 @@ def dashboard_decision(job: DashboardJob) -> DashboardDecision:
         _, code, label, detail = unclear
         category = {
             "location_incompatible": "Location unclear",
+            "work_model_incompatible": "Work model unclear",
             "employment_type_incompatible": "Employment type unclear",
             "seniority_incompatible": "Seniority unclear",
         }[code]
@@ -675,6 +681,8 @@ def dashboard_decision(job: DashboardJob) -> DashboardDecision:
             if reason_code == "location_unclear":
                 place = job.location or job.remote_scope
                 detail = f"The listing names {place}, but its geographic eligibility is unclear." if place else "The listing does not establish a location allowed by the configured preferences."
+            elif reason_code == "work_model_unclear":
+                detail = "The listing does not say whether the role is remote, hybrid or on-site."
             elif reason_code == "employment_type_unclear":
                 detail = "The listing does not establish an accepted employment type."
             else:
@@ -699,6 +707,7 @@ def _eligibility_secondary_reasons(job: DashboardJob) -> tuple[str, ...]:
     for status, detail in (
         (job.role_eligibility, job.role_reason),
         (job.location_eligibility, job.location_reason),
+        (job.work_model_eligibility, job.work_model_reason),
         (job.employment_type_eligibility, job.employment_type_reason),
         (job.seniority_eligibility, job.seniority_reason),
     ):
@@ -759,7 +768,7 @@ def can_retry_pending_evidence(job: DashboardJob) -> bool:
         bool(job.description) if job.description_available is None else job.description_available
     )
     ordinary_retry = (
-        job.decision.primary_reason_code in {"verification_needed", "location_unclear", "employment_type_unclear", "seniority_unclear", "role_relevance_unclear", "metadata_unresolved"}
+        job.decision.primary_reason_code in {"verification_needed", "location_unclear", "work_model_unclear", "employment_type_unclear", "seniority_unclear", "role_relevance_unclear", "metadata_unresolved"}
         and job.role_eligibility not in {"unrelated", "excluded"}
         and job.availability_status != "expired"
         and job.user_verification_status is None
@@ -776,6 +785,7 @@ def can_retry_pending_evidence(job: DashboardJob) -> bool:
         and (
             job.role_eligibility == "target_adjacent"
             or job.location_eligibility in {"unclear", "ineligible"}
+            or job.work_model_eligibility in {"unclear", "ineligible"}
             or job.employment_type_eligibility in {"unclear", "ineligible"}
             or job.seniority_eligibility in {"unclear", "ineligible"}
         )
@@ -970,6 +980,7 @@ def paginate_job_groups(
 
 PREFERENCE_MISMATCH_CODES = {
     "location_incompatible",
+    "work_model_incompatible",
     "employment_type_incompatible",
     "seniority_incompatible",
 }
@@ -985,6 +996,7 @@ def _has_reviewable_mismatch(job: DashboardJob) -> bool:
     return (
         job.role_eligibility == "target_adjacent"
         or job.location_eligibility == "unclear"
+        or job.work_model_eligibility == "unclear"
         or job.employment_type_eligibility == "unclear"
         or job.seniority_eligibility == "unclear"
     )
