@@ -34,6 +34,9 @@ export interface JobResult {
   url: string
   description: string | null
   remote: boolean
+  // Arbeitnow's remote flag as work-model text for discovery. Only true is a
+  // claim; false often means "not stated", so it stays null rather than on-site.
+  remoteScope: "Remote" | null
   tags: string[]
 }
 
@@ -102,6 +105,7 @@ export function toResult(job: ArbeitnowJob): JobResult | null {
     url: job.url?.trim() || `https://www.arbeitnow.com/jobs/${id}`,
     description,
     remote: Boolean(job.remote),
+    remoteScope: job.remote === true ? "Remote" : null,
     tags: [
       ...(Array.isArray(job.tags) ? job.tags : []),
       ...(Array.isArray(job.job_types) ? job.job_types : []),

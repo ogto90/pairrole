@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from matching.job_eligibility import (
     ROLE_EXCLUDED,
     ROLE_TARGET_MATCH,
@@ -412,3 +414,81 @@ def test_full_time_listing_mentioning_smart_contracts_is_not_excluded_as_contrac
         profile=profile(target_titles=["Security Engineer"], excluded_employment_types=["contract"]),
     )
     assert result.employment_type == "eligible"
+
+
+# The SoSafe listing that reached Ready to rate: a city the filter did not know,
+# and company marketing that says "Global" and "worldwide".
+SOSAFE_MARKETING = (
+    "SoSafe has the ambition to become the leading human risk management provider in Europe. "
+    "Backed by leading VCs like Highland Europe and Global Founders Capital, we're rapidly expanding. "
+    "As one of the fastest-growing security awareness scale-ups worldwide, we empower people. "
+)
+REMOTE_EUROPE_PROFILE = dict(
+    target_titles=["Application Security Engineer"], remote_only=True, work_models=["remote"],
+    allowed_regions=["Austria", "EU", "EEA", "EMEA", "Europe", "worldwide"],
+    eligibility_constraints={"remote_scope": "Austria/EU/EEA/EMEA/Europe/worldwide"},
+)
+
+
+def test_marketing_global_words_do_not_make_a_city_listing_eligible():
+    result = assess_discovered_job(
+        title="Application Security Engineer", location="Cologne", remote_scope=None,
+        description=SOSAFE_MARKETING, profile=profile(**REMOTE_EUROPE_PROFILE),
+    )
+    assert result.location == "ineligible"
+    assert result.work_model == "unclear"
+    assert not result.actionable
+
+
+@pytest.mark.parametrize("sentence", [
+    "This role is remote worldwide.",
+    "You can work from anywhere.",
+    "We hire candidates from anywhere in the world.",
+    "We are hiring globally for this position.",
+    "Location: Worldwide",
+])
+def test_work_from_anywhere_phrases_in_the_description_still_count(sentence):
+    result = assess_discovered_job(
+        title="Application Security Engineer", location=None, remote_scope="Remote",
+        description=sentence + " " + SOSAFE_MARKETING, profile=profile(**REMOTE_EUROPE_PROFILE),
+    )
+    assert result.location == "eligible"
+
+
+def test_marketing_alone_leaves_an_unlocated_listing_unclear():
+    result = assess_discovered_job(
+        title="Application Security Engineer", location=None, remote_scope="Remote",
+        description=SOSAFE_MARKETING, profile=profile(**REMOTE_EUROPE_PROFILE),
+    )
+    assert result.location == "unclear"
+
+
+@pytest.mark.parametrize("location,country", [
+    ("Cologne", "Germany"), ("Köln, Germany", "Germany"), ("München", "Germany"),
+    ("Remote - Wien", "Austria"), ("Kraków", "Poland"), ("Dublin", "Ireland"),
+    ("Cluj-Napoca, Romania", "Romania"), ("Den Haag", "Netherlands"),
+])
+def test_known_cities_name_their_country(location, country):
+    from matching.job_eligibility import _canonical_geographies
+    assert country in _canonical_geographies(location)
+
+
+@pytest.mark.parametrize("location,not_country", [
+    ("Dublin, CA", "Ireland"), ("Athens, GA", "Greece"), ("Paris, TX", "France"),
+    ("Cambridge, MA", "United Kingdom"),
+])
+def test_a_us_state_after_a_city_wins_over_the_european_city(location, not_country):
+    from matching.job_eligibility import _canonical_geographies
+    found = _canonical_geographies(location)
+    assert "United States" in found
+    assert not_country not in found
+
+
+def test_a_known_city_inside_an_allowed_region_is_eligible():
+    europe = profile(target_titles=["Security Engineer"], work_models=["remote"], allowed_regions=["Europe"])
+    result = assess_discovered_job(
+        title="Security Engineer", location="Cologne", remote_scope="Remote",
+        description="", profile=europe,
+    )
+    assert result.location == "eligible"
+    assert result.actionable
