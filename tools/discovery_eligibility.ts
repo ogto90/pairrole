@@ -4,6 +4,7 @@ import { jobMetadataIssues } from "./job_metadata"
 import { classifyWorkModel } from "./work_model"
 import { type AssociationOutcome, type DiscoveredJob, type SearchProfileDefinition, type SearchProfileRecord } from "./discovery_types"
 import { normalized, text, unique, values } from "./discovery_normalize"
+import cityCountryData from "../matching/data/city_countries.json"
 
 function excludedTitleTerms(profile: SearchProfileRecord): string[] {
   const definition = profile.definition ?? {}
@@ -116,6 +117,30 @@ const EMPLOYMENT_COUNTRY_MATCHERS: Array<[string, Array<RegExp | string>]> = Obj
     : ` ${normalizeWords(alias)} `),
 ])
 
+const US_STATE_CODES = "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC"
+
+// Cities shared with matching/job_eligibility.py. A city names its country
+// unless a US state follows it ("Dublin, CA").
+const CITY_MATCHERS: Array<[string, RegExp]> = Object.entries(cityCountryData as Record<string, string | string[]>)
+  .filter((entry): entry is [string, string[]] => !entry[0].startsWith("_") && Array.isArray(entry[1]))
+  .map(([country, cities]) => [country, new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${cities.map((city) => city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}])(?!\\s*,\\s*(?:${US_STATE_CODES})\\b)`,
+    "iu",
+  )])
+for (const [country, matcher] of CITY_MATCHERS) {
+  EMPLOYMENT_COUNTRY_MATCHERS.find(([name]) => name === country)?.[1].push(matcher)
+}
+
+function cityCountries(text: string): string[] {
+  return CITY_MATCHERS.filter(([, matcher]) => matcher.test(text)).map(([country]) => country)
+}
+
+// "Worldwide", "global" and "anywhere" are often company marketing ("offices
+// worldwide", "Global Founders Capital"). In a description they only describe
+// where the job can be done inside a work-location phrase.
+// Keep in sync with _WORK_ANYWHERE in matching/job_eligibility.py.
+const WORK_ANYWHERE = /\b(?:work(?:ing)?\s+(?:remotely\s+)?from\s+anywhere|anywhere\s+in\s+the\s+world|(?:remote(?:ly)?|hir(?:e|ing)|recruit(?:ing)?|candidates?|applicants?|location|based)\W{1,3}(?:\w+\W+){0,2}?(?:worldwide|globally|anywhere)\b|(?:worldwide|global(?:ly)?)\W{1,3}remote\b)/i
+
 // Normalized alias -> countries, in EMPLOYMENT_COUNTRIES order.
 const EMPLOYMENT_COUNTRIES_BY_ALIAS = new Map<string, string[]>()
 for (const [country, aliases] of Object.entries(EMPLOYMENT_COUNTRIES)) {
@@ -172,6 +197,8 @@ function geographyMatches(text: string, allowed: string[], countryCodes: string[
   const named = employmentCountries(text)
   const requested = employmentCountries(permitted)
   if (named.some((country) => requested.includes(country))) return true
+  if (/(?:europe|\beu\b|\beea\b|emea)/i.test(permitted)
+    && cityCountries(text).some((country) => EMPLOYMENT_COUNTRIES[country]?.some((alias) => EUROPEAN_COUNTRY_CODES.has(alias)))) return true
   if (/\b(?:europe|european union|eu|eea|emea)\b/i.test(text)
     && requested.some((country) => EMPLOYMENT_COUNTRIES[country]?.some((alias) => EUROPEAN_COUNTRY_CODES.has(alias)))) return true
   if (/(?:europe|\beu\b|\beea\b|emea)/i.test(text) && /(?:europe|\beu\b|\beea\b|emea)/i.test(permitted)) return true
@@ -239,11 +266,12 @@ export function classifyLocationEligibility(job: DiscoveredJob, profile: SearchP
   const hasExplicitGeo = Object.values(LOCATION_REGIONS).some((pattern) => pattern.test(listingScope))
     || /\b(?:austria|germany|france|poland|ireland|netherlands|spain|italy|portugal|sweden|finland|denmark|belgium|switzerland|norway|uk|united kingdom|czechia|romania|bulgaria|croatia|greece|hungary|lithuania|latvia|estonia|slovakia|slovenia)\b/i.test(listingScope)
     || countryCodes.length > 0
+    || cityCountries(listingScope).length > 0
   if (hasExplicitGeo && allowed.length && !geographyMatches(listingScope, allowed, countryCodes)) return "ineligible"
   if (hasExplicitGeo && (!allowed.length || geographyMatches(listingScope, allowed, countryCodes))) return workUnclear ? "unclear" : "eligible"
   if (compatibleRestriction) return workUnclear ? "unclear" : "eligible"
   if (!allowed.length) return workUnclear ? "unclear" : "eligible"
-  if (allowed.length && /\b(?:worldwide|anywhere in the world|anywhere)\b/i.test(`${listingScope} ${description}`) && !restrictions.length) return workUnclear ? "unclear" : "eligible"
+  if (allowed.length && (/\b(?:worldwide|anywhere in the world|anywhere)\b/i.test(listingScope) || WORK_ANYWHERE.test(description)) && !restrictions.length) return workUnclear ? "unclear" : "eligible"
   return "unclear"
 }
 

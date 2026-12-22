@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from .job_description import is_usable_full_job_description
@@ -167,6 +169,42 @@ def classify_role(title: str, profile: dict[str, Any] | None, description: str =
     return ROLE_UNRELATED
 
 
+_US_STATE_CODES = (
+    "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC"
+)
+# Shared with tools/discovery_eligibility.ts.
+_CITY_COUNTRIES: dict[str, tuple[str, ...]] = {
+    country: tuple(cities)
+    for country, cities in json.loads(
+        (Path(__file__).parent / "data" / "city_countries.json").read_text(encoding="utf-8")
+    ).items()
+    if not country.startswith("_")
+}
+# A city names its country unless a US state follows it ("Dublin, CA").
+_CITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (country, re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(city) for city in cities) + r")(?!\w)"
+        rf"(?!\s*,\s*(?:{_US_STATE_CODES})\b)",
+        re.I,
+    ))
+    for country, cities in _CITY_COUNTRIES.items()
+)
+# "Worldwide", "global" and "anywhere" are often company marketing ("offices
+# worldwide", "Global Founders Capital"). In a description they only describe
+# where the job can be done inside a work-location phrase.
+_WORK_ANYWHERE = re.compile(
+    r"\b(?:work(?:ing)?\s+(?:remotely\s+)?from\s+anywhere"
+    r"|anywhere\s+in\s+the\s+world"
+    r"|(?:remote(?:ly)?|hir(?:e|ing)|recruit(?:ing)?|candidates?|applicants?|location|based)\W{1,3}(?:\w+\W+){0,2}?(?:worldwide|globally|anywhere)\b"
+    r"|(?:worldwide|global(?:ly)?)\W{1,3}remote\b)",
+    re.I,
+)
+
+
+def _city_countries(text: str) -> set[str]:
+    return {country for country, pattern in _CITY_PATTERNS if pattern.search(text)}
+
+
 @lru_cache(maxsize=512)
 def _canonical_geographies(text: str) -> set[str]:
     found: set[str] = set()
@@ -174,6 +212,7 @@ def _canonical_geographies(text: str) -> set[str]:
     for canonical, aliases in COUNTRY_ALIASES.items():
         if any(re.search(rf"(?<!\w){re.escape(alias if len(alias) == 2 else alias.casefold())}(?!\w)", text if len(alias) == 2 else normalized) for alias in aliases):
             found.add(canonical)
+    found.update(_city_countries(text))
     for region in REGION_MEMBERS:
         if re.search(rf"(?<!\w){re.escape(region)}(?!\w)", normalized):
             found.update(REGION_MEMBERS[region])
@@ -181,7 +220,7 @@ def _canonical_geographies(text: str) -> set[str]:
         found.update(REGION_MEMBERS["europe"])
         found.update({"United Arab Emirates", "Israel", "South Africa"})
     # US job feeds commonly provide only the state abbreviation after a city.
-    if re.search(r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b", text, re.I):
+    if re.search(rf",\s*(?:{_US_STATE_CODES})\b", text, re.I):
         found.add("United States")
     return found
 
@@ -209,7 +248,7 @@ def _country_scope_status(text: str, definition: dict[str, Any]) -> str | None:
     countries = {country for country, aliases in COUNTRY_ALIASES.items() if any(
         re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", text, 0 if len(alias) == 2 else re.I)
         for alias in aliases
-    )}
+    )} | _city_countries(text)
     if not countries:
         return None
     constraints = definition.get("eligibility_constraints", {})
@@ -417,8 +456,8 @@ def _location_status(
         return "eligible", "The listing location matches the configured locations."
     if not has_geo_constraint:
         return "eligible", "No geographic restriction is configured."
-    if not explicit and re.search(r"\bworldwide\b|\bglobal(?:ly)?\b|\banywhere\b", f"{scope_text} {location_text} {plain}", re.I):
-        return "eligible", "The listing's global scope includes the configured locations."
+    if not explicit and _WORK_ANYWHERE.search(plain):
+        return "eligible", "The listing says the role can be done from anywhere."
     if explicit & accepted:
         return "eligible", "The listing location matches the configured locations."
     return "unclear", "The listing does not establish a location allowed by the configured preferences."
