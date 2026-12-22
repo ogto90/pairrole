@@ -18,8 +18,8 @@ function location(fields: Record<string, unknown>, profile: object) {
 }
 
 describe("location: marketing words and city names", () => {
-  test("the SoSafe Cologne listing is not accepted through 'Global' and 'worldwide' marketing", () => {
-    expect(location({ location: "Cologne", description: marketing }, remoteEurope)).toBe("ineligible")
+  test("the SoSafe Cologne listing is not accepted through marketing, but goes to review rather than being dropped", () => {
+    expect(location({ location: "Cologne", description: marketing }, remoteEurope)).toBe("unclear")
   })
 
   test("marketing alone leaves an unlocated remote listing unclear", () => {
@@ -51,5 +51,30 @@ describe("Arbeitnow remote flag", () => {
   })
   test("remote: false stays unknown rather than on-site", () => {
     expect(toResult({ ...base, remote: false } as never)?.remoteScope).toBeNull()
+  })
+})
+
+describe("location: European listings that allow remote work from the EU", () => {
+  const filler = " Build security tooling with the platform team and review designs.".repeat(3)
+  test.each([
+    ["Berlin, Germany", "Remote", "You can work remotely from anywhere in the EU."],
+    ["Munich, Germany", null, "This position is open to candidates across the European Union, fully remote."],
+    ["Barcelona, Spain", "Remote", "EU residents welcome."],
+    ["Warsaw, Poland", "Remote", "We hire across Europe."],
+  ])("an EU-wide statement outranks a single European office: %s", (loc, remoteScope, sentence) => {
+    expect(location({ location: loc, remoteScope, description: sentence + filler }, remoteEurope)).toBe("eligible")
+  })
+
+  test.each([["Paris", "Remote"], ["Germany", "Remote"], ["Tallinn", "Remote"]])("a single European country without a statement needs review: %s", (loc, remoteScope) => {
+    expect(location({ location: loc, remoteScope, description: "Join our team." + filler }, remoteEurope)).toBe("unclear")
+  })
+
+  test.each([
+    ["Remote Germany", null, ""],
+    ["Germany only", "Remote", ""],
+    ["Germany, Spain, United Kingdom", "Remote", ""],
+    ["Berlin, Germany", "Remote", "We are expanding across Europe with offices in Berlin."],
+  ])("explicit restrictions and company marketing are not EU-wide: %s", (loc, remoteScope, sentence) => {
+    expect(location({ location: loc, remoteScope, description: sentence + filler }, remoteEurope)).not.toBe("eligible")
   })
 })

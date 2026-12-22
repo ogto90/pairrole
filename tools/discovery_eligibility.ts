@@ -141,6 +141,29 @@ function cityCountries(text: string): string[] {
 // Keep in sync with _WORK_ANYWHERE in matching/job_eligibility.py.
 const WORK_ANYWHERE = /\b(?:work(?:ing)?\s+(?:remotely\s+)?from\s+anywhere|anywhere\s+in\s+the\s+world|(?:remote(?:ly)?|hir(?:e|ing)|recruit(?:ing)?|candidates?|applicants?|location|based)\W{1,3}(?:\w+\W+){0,2}?(?:worldwide|globally|anywhere)\b|(?:worldwide|global(?:ly)?)\W{1,3}remote\b)/i
 
+// A statement that the role is open across Europe ("remote work within the
+// EU", "hire anywhere in Europe", "EU-based", "Location(s): UK, Europe"). It
+// outranks a single office country or city in the location fields.
+// Keep in sync with _EU_WIDE_WORK in matching/job_eligibility.py.
+const EU_WIDE_WORK = /\b(?:remote(?:ly)?|work(?:ing)?\s+from\s+home|home[- ]?office|candidates?|applicants?|residents?|hir(?:e|ing)|located|based|locations?)\b(?:\(s\))?[^.!?\n]{0,60}?\b(?:EU|EEA|EMEA|Europe|European\s+Union|European\s+countries)\b|\b(?:EU|EEA|EMEA|Europe|European)[- ](?:based|wide|remote|residents?|candidates?|applicants?)\b(?!\s+(?:advisors?|partners?|customers?|clients?|teams?|compan\w+|offices?|investors?|entit\w+|subsidiar\w+|banks?|regulators?|users?|businesses|organi[sz]ations?|startups?|scale-?ups?))/gi
+const NOT_A_WORK_SCOPE = /\b(?:expand\w*|grow\w*|offices?|customers?|clients?|leading|provider|market\w*|presence|footprint|only|except|excluding|not)\b/i
+
+function euWideWorkStatement(description: string, allowed: string[]): boolean {
+  return [...description.matchAll(EU_WIDE_WORK)].some(([phrase]) =>
+    !NOT_A_WORK_SCOPE.test(phrase) && geographyMatches(phrase.replace(/\bEuropean\b(?!\s+Union)/gi, "Europe"), allowed))
+}
+
+function isEuropeanCountry(country: string): boolean {
+  return EMPLOYMENT_COUNTRIES[country]?.some((alias) => EUROPEAN_COUNTRY_CODES.has(alias)) ?? false
+}
+
+/** Whether the profile's allowed places include this country, directly or as part of Europe. */
+function countryAllowed(country: string, allowed: string[]): boolean {
+  const permitted = allowed.join(" ")
+  return employmentCountries(permitted).includes(country)
+    || (isEuropeanCountry(country) && /(?:europe|\beu\b|\beea\b|emea)/i.test(permitted))
+}
+
 // Normalized alias -> countries, in EMPLOYMENT_COUNTRIES order.
 const EMPLOYMENT_COUNTRIES_BY_ALIAS = new Map<string, string[]>()
 for (const [country, aliases] of Object.entries(EMPLOYMENT_COUNTRIES)) {
@@ -259,7 +282,20 @@ export function classifyLocationEligibility(job: DiscoveredJob, profile: SearchP
   // A broad remote scope may describe office locations separately; a named
   // country-only employment scope must include the profile's explicit country.
   const countryCompatibility = countryScopeCompatibility(`${job.remoteScope ?? ""} ${job.location ?? ""}`, allowed)
-  if (allowed.length && countryCompatibility === false) return "ineligible"
+  if (allowed.length && countryCompatibility === false) {
+    // One European office country is not, on its own, a residency
+    // restriction: many such roles also hire remotely across the EU.
+    const named = employmentCountries(`${job.remoteScope ?? ""} ${job.location ?? ""}`)
+    if (named.length && named.every(isEuropeanCountry) && named.every((country) => countryAllowed(country, allowed))) {
+      if (euWideWorkStatement(description, allowed)) return workUnclear ? "unclear" : "eligible"
+      // "Germany only", or one field pairing remote with the country
+      // ("Remote Germany", "All France (remote)"), restricts the role.
+      const restricted = /\b(?:only|restricted|limited)\b/i.test(listingScope)
+        || [job.remoteScope ?? "", job.location ?? ""].some((field) => /\bremote\b/i.test(field) && employmentCountries(field).length > 0)
+      if (named.length === 1 && !restricted) return "unclear"
+    }
+    return "ineligible"
+  }
   if (allowed.length && countryCompatibility === null) return "unclear"
   if (countryCompatibility === true) return workUnclear ? "unclear" : "eligible"
   if (/\b(?:worldwide|global(?:ly)?|anywhere)\b/i.test(listingScope) && !restrictions.length) return workUnclear ? "unclear" : "eligible"

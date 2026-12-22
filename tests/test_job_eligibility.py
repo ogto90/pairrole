@@ -435,7 +435,10 @@ def test_marketing_global_words_do_not_make_a_city_listing_eligible():
         title="Application Security Engineer", location="Cologne", remote_scope=None,
         description=SOSAFE_MARKETING, profile=profile(**REMOTE_EUROPE_PROFILE),
     )
-    assert result.location == "ineligible"
+    # Not accepted through marketing, but not dropped either: a lone European
+    # office city may still allow remote work across the EU, so it needs review.
+    assert result.location == "unclear"
+    assert "Germany" in result.location_reason
     assert result.work_model == "unclear"
     assert not result.actionable
 
@@ -492,3 +495,62 @@ def test_a_known_city_inside_an_allowed_region_is_eligible():
     )
     assert result.location == "eligible"
     assert result.actionable
+
+
+# European listings that allow remote work from the EU must never be dropped.
+EU_FILLER = " Build security tooling with the platform team and review designs." * 3
+
+
+@pytest.mark.parametrize("location,scope,sentence", [
+    ("Berlin, Germany", "Remote", "You can work remotely from anywhere in the EU."),
+    ("Cologne", None, "We offer remote work from any EU country."),
+    ("Munich, Germany", None, "This position is open to candidates across the European Union, fully remote."),
+    ("Amsterdam, Netherlands", "Remote", "Work from home anywhere in the EU/EEA."),
+    ("Barcelona, Spain", "Remote", "EU residents welcome."),
+    ("Warsaw, Poland", "Remote", "We hire across Europe."),
+    ("Dublin", "Remote", "Open to applicants in EMEA."),
+    ("Munich", None, "Work in our Munich office or remotely ±3 hours of CET within the EU."),
+    ("Manchester, England, United Kingdom", None, "Location(s): UK, Europe"),
+])
+def test_an_eu_wide_remote_statement_outranks_a_single_european_office(location, scope, sentence):
+    result = assess_discovered_job(
+        title="Application Security Engineer", location=location, remote_scope=scope,
+        description=sentence + EU_FILLER, profile=profile(**REMOTE_EUROPE_PROFILE),
+    )
+    assert result.location == "eligible", result.location_reason
+
+
+@pytest.mark.parametrize("location,scope", [("Paris", "Remote"), ("Germany", "Remote"), ("Cologne", None)])
+def test_a_single_european_country_without_a_statement_needs_review(location, scope):
+    result = assess_discovered_job(
+        title="Application Security Engineer", location=location, remote_scope=scope,
+        description="Join our team." + EU_FILLER, profile=profile(**REMOTE_EUROPE_PROFILE),
+    )
+    assert result.location == "unclear"
+    assert not result.actionable
+
+
+@pytest.mark.parametrize("location,scope,sentence", [
+    ("Remote Germany", None, ""),
+    ("All France (remote)", None, ""),
+    ("Germany only", "Remote", ""),
+    ("Germany, Spain, United Kingdom", "Remote", ""),
+    ("Berlin, Germany", "Remote", "You must be based in Germany."),
+    ("Berlin, Germany", "Remote", "We are expanding across Europe with offices in Berlin."),
+    ("Tallinn", "Remote", "Work with our U.S. and EU-based advisors."),
+])
+def test_explicit_country_restrictions_and_company_marketing_do_not_count_as_eu_wide(location, scope, sentence):
+    result = assess_discovered_job(
+        title="Application Security Engineer", location=location, remote_scope=scope,
+        description=sentence + EU_FILLER, profile=profile(**REMOTE_EUROPE_PROFILE),
+    )
+    assert result.location != "eligible", result.location_reason
+
+
+def test_a_european_country_outside_the_profile_regions_stays_ineligible():
+    us_only = profile(target_titles=["Application Security Engineer"], work_models=["remote"], allowed_countries=["United States"])
+    result = assess_discovered_job(
+        title="Application Security Engineer", location="Rome, Italy", remote_scope="Remote",
+        description="Remote work within the EU." + EU_FILLER, profile=us_only,
+    )
+    assert result.location == "ineligible"

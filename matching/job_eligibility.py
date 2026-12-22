@@ -201,6 +201,38 @@ _WORK_ANYWHERE = re.compile(
 )
 
 
+# A statement that the role is open across Europe ("remote work within the
+# EU", "hire anywhere in Europe", "EU-based", "Location(s): UK, Europe"). It
+# outranks a single office country or city in the location fields.
+# Keep in sync with EU_WIDE_WORK in tools/discovery_eligibility.ts.
+_EU_WIDE_WORK = re.compile(
+    r"\b(?:remote(?:ly)?|work(?:ing)?\s+from\s+home|home[- ]?office|candidates?|applicants?|residents?"
+    r"|hir(?:e|ing)|located|based|locations?)\b(?:\(s\))?[^.!?\n]{0,60}?"
+    r"\b(?:EU|EEA|EMEA|Europe|European\s+Union|European\s+countries)\b"
+    r"|\b(?:EU|EEA|EMEA|Europe|European)[- ](?:based|wide|remote|residents?|candidates?|applicants?)\b"
+    # "EU-based advisors" describes the company, not where this role is done.
+    r"(?!\s+(?:advisors?|partners?|customers?|clients?|teams?|compan\w+|offices?|investors?|entit\w+"
+    r"|subsidiar\w+|banks?|regulators?|users?|businesses|organi[sz]ations?|startups?|scale-?ups?))",
+    re.I,
+)
+# Company descriptions also say "expanding across Europe" or "offices in
+# Europe"; those say nothing about where this role can be done.
+_NOT_A_WORK_SCOPE = re.compile(
+    r"\b(?:expand\w*|grow\w*|offices?|customers?|clients?|leading|provider|market\w*|presence|footprint"
+    r"|only|except|excluding|not)\b",
+    re.I,
+)
+
+
+def _eu_wide_work_statement(text: str, accepted: set[str]) -> bool:
+    for match in _EU_WIDE_WORK.finditer(text):
+        phrase = match.group(0)
+        region = re.sub(r"\bEuropean\b(?!\s+Union)", "Europe", phrase, flags=re.I)
+        if not _NOT_A_WORK_SCOPE.search(phrase) and _canonical_geographies(region) & accepted:
+            return True
+    return False
+
+
 def _city_countries(text: str) -> set[str]:
     return {country for country, pattern in _CITY_PATTERNS if pattern.search(text)}
 
@@ -443,6 +475,23 @@ def _location_status(
         return "eligible", "The employer's geographic scope includes the configured location."
     country_status = _country_scope_status(f"{scope_text} {location_text}", definition)
     if country_status == "ineligible":
+        # One European office country is not, on its own, a residency
+        # restriction: many such roles also hire remotely across the EU.
+        named = _canonical_geographies(f"{scope_text} {location_text}")
+        if named and named <= REGION_MEMBERS["europe"] and named <= accepted:
+            if _eu_wide_work_statement(plain, accepted):
+                return "eligible", "The listing allows remote work across Europe, which includes the configured location."
+            # "Germany only", or one field pairing remote with the country
+            # ("Remote Germany", "All France (remote)"), restricts the role.
+            restricted = re.search(r"\b(?:only|restricted|limited)\b", f"{scope_text} {location_text}", re.I) or any(
+                re.search(r"\bremote\b", field, re.I) and _canonical_geographies(field)
+                for field in (scope_text, location_text)
+            )
+            if len(named) == 1 and not restricted:
+                country = next(iter(named))
+                return "unclear", (
+                    f"The listing names {country}, but doesn't say whether remote work from elsewhere in Europe is allowed."
+                )
         return "ineligible", "The listing's country-restricted scope does not include the configured country."
     if country_status == "unclear":
         return "unclear", "The listing's country restriction needs a configured compatible country."
