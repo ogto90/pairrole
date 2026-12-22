@@ -7,7 +7,7 @@
     "locked_versions": [
       "16.5.4"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "@bunli/runtime -> @opentui/core -> Jimp pulls the old CommonJS file-type API. These CLIs use command parsing and JSON/text output, not image rendering or Jimp.read on untrusted bytes. A major override breaks the Jimp API; replace/upgrade the upstream renderer dependency before allowing image inputs."
   },
   {
@@ -19,7 +19,7 @@
       "3.25.76",
       "4.6.7"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "Direct CLI validation uses patched Zod 4.6.7. Jimp plugins retain Zod 3 for their image-operation schemas. The CLI does not call image operations or pass untrusted arrays to those schemas. Do not force a cross-major override into Jimp; revisit with its upstream upgrade."
   },
   {
@@ -30,7 +30,7 @@
     "locked_versions": [
       "16.5.4"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "@bunli/runtime -> @opentui/core -> Jimp pulls the old CommonJS file-type API. These CLIs use command parsing and JSON/text output, not image rendering or Jimp.read on untrusted bytes. A major override breaks the Jimp API; replace/upgrade the upstream renderer dependency before allowing image inputs."
   },
   {
@@ -42,7 +42,7 @@
       "3.25.76",
       "4.6.7"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "Direct CLI validation uses patched Zod 4.6.7. Jimp plugins retain Zod 3 for their image-operation schemas. The CLI does not call image operations or pass untrusted arrays to those schemas. Do not force a cross-major override into Jimp; revisit with its upstream upgrade."
   },
   {
@@ -53,7 +53,7 @@
     "locked_versions": [
       "16.5.4"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "@bunli/runtime -> @opentui/core -> Jimp pulls the old CommonJS file-type API. These CLIs use command parsing and JSON/text output, not image rendering or Jimp.read on untrusted bytes. A major override breaks the Jimp API; replace/upgrade the upstream renderer dependency before allowing image inputs."
   },
   {
@@ -65,7 +65,7 @@
       "3.25.76",
       "4.6.7"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "Direct CLI validation uses patched Zod 4.6.7. Jimp plugins retain Zod 3 for their image-operation schemas. The CLI does not call image operations or pass untrusted arrays to those schemas. Do not force a cross-major override into Jimp; revisit with its upstream upgrade."
   },
   {
@@ -76,7 +76,7 @@
     "locked_versions": [
       "16.5.4"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "@bunli/runtime -> @opentui/core -> Jimp pulls the old CommonJS file-type API. These CLIs use command parsing and JSON/text output, not image rendering or Jimp.read on untrusted bytes. A major override breaks the Jimp API; replace/upgrade the upstream renderer dependency before allowing image inputs."
   },
   {
@@ -88,7 +88,7 @@
       "3.25.76",
       "4.6.7"
     ],
-    "expires": "2026-12-11",
+    "expires": "2027-01-21",
     "reason": "Direct CLI validation uses patched Zod 4.6.7. Jimp plugins retain Zod 3 for their image-operation schemas. The CLI does not call image operations or pass untrusted arrays to those schemas. Do not force a cross-major override into Jimp; revisit with its upstream upgrade."
   }
 ]

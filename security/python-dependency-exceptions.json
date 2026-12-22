@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "manifest": "requirements-lock.txt",
+    "package": "pillow",
+    "version": "13.0.0",
+    "advisory": "CVE-2026-137940",
+    "expires": "2027-01-21",
+    "reason": "No patched Pillow release exists; 13.0.0 is the latest. Pillow is a Streamlit dependency: application code never imports PIL and never evaluates ImageMath expressions, the only path to the INT32_MIN / -1 overflow. Upgrade as soon as a fixed release is published."
+  }
+]

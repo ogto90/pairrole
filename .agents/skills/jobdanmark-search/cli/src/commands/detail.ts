@@ -1,5 +1,6 @@
 import { defineCommand, option } from "@bunli/core"
 import { z } from "zod"
+import { decodeHTML } from "entities"
 import { parse } from "node-html-parser"
 import { BASE_URL, normalizeSlug, writeError } from "../helpers.js"
 import { extractCity, toContractDate } from "./search.js"
@@ -69,7 +70,8 @@ function findJobPostingJsonLd(root: ReturnType<typeof parse>): JsonLdJobPosting 
 
   for (const script of ldJsonScripts) {
     try {
-      const parsed = JSON.parse(script.text) as unknown
+      // node-html-parser 9 returns <script> text raw; decode entities as version 6 did.
+      const parsed = JSON.parse(decodeHTML(script.rawText)) as unknown
       if (isJobPosting(parsed)) return parsed
       if (Array.isArray(parsed)) {
         const found = parsed.find(isJobPosting)

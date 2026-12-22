@@ -1,7 +1,7 @@
 {
   "name": "jobbank-cli",
   "version": "1.0.0",
-  "description": "CLI for Akademikernes Jobbank (jobbank.dk) \u2014 job search for highly educated candidates",
+  "description": "CLI for Akademikernes Jobbank (jobbank.dk) — job search for highly educated candidates",
   "type": "module",
   "main": "src/cli.ts",
   "bin": {
@@ -15,7 +15,8 @@
   "dependencies": {
     "@bunli/core": "0.9.1",
     "@bunli/utils": "0.6.0",
-    "node-html-parser": "^6.1.13",
+    "entities": "^8.0.0",
+    "node-html-parser": "^9.0.22",
     "zod": "^4.6.6"
   },
   "devDependencies": {
