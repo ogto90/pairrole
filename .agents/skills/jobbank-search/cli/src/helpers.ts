@@ -1,3 +1,4 @@
+import { decodeHTML } from "entities"
 import { parse as parseHtml } from "node-html-parser"
 
 export const BASE_URL = "https://jobbank.dk"
@@ -194,7 +195,8 @@ export function parseJobPostingJsonLd(html: string): Record<string, unknown> | n
 
   for (const script of scripts) {
     try {
-      const jobPosting = findJobPosting(JSON.parse(script.text) as unknown)
+      // node-html-parser 9 returns <script> text raw; decode entities as version 6 did.
+      const jobPosting = findJobPosting(JSON.parse(decodeHTML(script.rawText)) as unknown)
       if (jobPosting) return jobPosting
     } catch {
       // Invalid JSON-LD should not prevent later scripts from being checked.
