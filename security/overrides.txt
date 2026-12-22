@@ -11,4 +11,4 @@ opentelemetry-instrumentation-threading==0.66b2
 mcp==1.30.0
 
 # wcmatch 11.2 fixes multi-star pattern ReDoS (Dependabot #8).
-wcmatch==11.2
+wcmatch==13.0
