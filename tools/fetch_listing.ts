@@ -115,6 +115,9 @@ export function decodeEntities(value: string): string {
   })
 }
 
+// Built from a string: Semgrep's TypeScript parser rejects "<!--" in a regex literal.
+const HTML_COMMENT = new RegExp("<!--[\\s\\S]*?-->", "g")
+
 /** Convert listing HTML to readable plain text, keeping paragraphs and bullets. */
 export function htmlToText(value: string): string {
   let html = value
@@ -122,7 +125,7 @@ export function htmlToText(value: string): string {
   if (/&lt;\/?[a-z][a-z0-9]*[\s>/&]/i.test(html) && !/<\/?[a-z][a-z0-9]*[\s>/]/i.test(html)) html = decodeEntities(html)
   const text = html
     .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(HTML_COMMENT, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<li\b[^>]*>/gi, "\n\u0000")
     .replace(/<\/li\s*>/gi, "\n")
