@@ -1691,7 +1691,10 @@ describe("generic discovery", () => {
       { id: "remote", title: "Security Engineer", location: "Remote Austria", remoteScope: "Remote Austria", employmentType: "Permanent", expected: "actionable" },
       { id: "hybrid", title: "Security Engineer", location: "Vienna, Austria", remoteScope: "Hybrid", employmentType: "Permanent", expected: "preference_mismatch" },
       { id: "onsite", title: "Security Engineer", location: "Vienna, Austria", remoteScope: "On-site", employmentType: "Permanent", expected: "preference_mismatch" },
-      { id: "unknown", title: "Security Engineer", location: "Vienna, Austria", remoteScope: null, employmentType: "Permanent", expected: "eligibility_unclear" },
+      // A full description that never mentions remote work is a mismatch for a
+      // remote-only profile; a vague mention ("home office") still needs review.
+      { id: "unknown", title: "Security Engineer", location: "Vienna, Austria", remoteScope: null, employmentType: "Permanent", expected: "preference_mismatch" },
+      { id: "vague-remote", title: "Security Engineer", location: "Vienna, Austria", remoteScope: null, employmentType: "Permanent", description: `Flexible hours and a home office allowance. ${"Security engineering responsibilities. ".repeat(20)}English is required.`, expected: "eligibility_unclear" },
       { id: "poland", title: "Security Engineer", location: "Remote Poland", remoteScope: "Remote Poland", employmentType: "Permanent", expected: "preference_mismatch" },
       { id: "german", title: "Security Engineer", location: "Remote Austria", remoteScope: "Remote Austria", employmentType: "Permanent", description: `Deutsch erforderlich. ${"Security engineering responsibilities. ".repeat(20)}`, expected: "preference_mismatch" },
       { id: "contract", title: "Security Engineer", location: "Remote Austria", remoteScope: "Remote Austria", employmentType: "Contract", expected: "preference_mismatch" },
@@ -1716,12 +1719,14 @@ describe("generic discovery", () => {
     expect(bySourceId.get("hybrid")?.work_model_verdict).toBe("hybrid")
     expect(bySourceId.get("onsite")?.work_model_verdict).toBe("onsite")
     expect(bySourceId.get("unknown")?.work_model_verdict).toBe("unknown")
+    expect(bySourceId.get("unknown")?.preference_mismatch_fields).toContain("location")
+    expect(bySourceId.get("vague-remote")?.work_model_verdict).toBe("unknown")
     expect(bySourceId.get("poland")?.preference_mismatch_fields).toContain("location")
     expect(bySourceId.get("german")?.preference_mismatch_fields).toContain("language")
     expect(bySourceId.get("contract")?.preference_mismatch_fields).toContain("employment_type")
     expect(bySourceId.get("junior")?.preference_mismatch_fields).toContain("seniority")
     expect(result.stats.active_actionable).toBe(1)
-    expect(result.stats.preference_mismatches_retained).toBe(6)
+    expect(result.stats.preference_mismatches_retained).toBe(7)
     expect(result.stats.eligibility_unclear_retained).toBe(1)
   })
 

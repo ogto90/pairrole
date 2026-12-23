@@ -77,4 +77,9 @@ describe("location: European listings that allow remote work from the EU", () =>
   ])("explicit restrictions and company marketing are not EU-wide: %s", (loc, remoteScope, sentence) => {
     expect(location({ location: loc, remoteScope, description: sentence + filler }, remoteEurope)).not.toBe("eligible")
   })
+
+  test("company staff located across EMEA is not an EU-wide remote statement (Devoteam)", () => {
+    const description = "With our 800+ experts located across EMEA, we secure large companies." + filler
+    expect(location({ location: "Lisboa, Lisbon, Portugal", remoteScope: "Remote", description }, remoteEurope)).toBe("unclear")
+  })
 })

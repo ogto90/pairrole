@@ -1,7 +1,7 @@
 /** SearchProfile eligibility: role, location, language, employment type and seniority. */
 import { postingLanguage } from "./posting_language"
 import { jobMetadataIssues } from "./job_metadata"
-import { classifyWorkModel } from "./work_model"
+import { classifyWorkModel, mentionsRemoteWork } from "./work_model"
 import { type AssociationOutcome, type DiscoveredJob, type SearchProfileDefinition, type SearchProfileRecord } from "./discovery_types"
 import { normalized, text, unique, values } from "./discovery_normalize"
 import cityCountryData from "../matching/data/city_countries.json"
@@ -148,9 +148,17 @@ const WORK_ANYWHERE = /\b(?:work(?:ing)?\s+(?:remotely\s+)?from\s+anywhere|anywh
 const EU_WIDE_WORK = /\b(?:remote(?:ly)?|work(?:ing)?\s+from\s+home|home[- ]?office|candidates?|applicants?|residents?|hir(?:e|ing)|located|based|locations?)\b(?:\(s\))?[^.!?\n]{0,60}?\b(?:EU|EEA|EMEA|Europe|European\s+Union|European\s+countries)\b|\b(?:EU|EEA|EMEA|Europe|European)[- ](?:based|wide|remote|residents?|candidates?|applicants?)\b(?!\s+(?:advisors?|partners?|customers?|clients?|teams?|compan\w+|offices?|investors?|entit\w+|subsidiar\w+|banks?|regulators?|users?|businesses|organi[sz]ations?|startups?|scale-?ups?))/gi
 const NOT_A_WORK_SCOPE = /\b(?:expand\w*|grow\w*|offices?|customers?|clients?|leading|provider|market\w*|presence|footprint|only|except|excluding|not)\b/i
 
+// "800+ experts located across EMEA" describes the company's staff, not where
+// this role can be done. Keep in sync with _COMPANY_STAFF_BEFORE in matching/job_eligibility.py.
+const COMPANY_STAFF_BEFORE = /\b(?:experts?|employees|people|staff|colleagues|consultants|engineers|professionals|members|teams?|offices?|hubs?)\s+(?:are\s+)?$/i
+
 function euWideWorkStatement(description: string, allowed: string[]): boolean {
-  return [...description.matchAll(EU_WIDE_WORK)].some(([phrase]) =>
-    !NOT_A_WORK_SCOPE.test(phrase) && geographyMatches(phrase.replace(/\bEuropean\b(?!\s+Union)/gi, "Europe"), allowed))
+  return [...description.matchAll(EU_WIDE_WORK)].some((match) => {
+    const phrase = match[0]
+    const start = match.index ?? 0
+    if (/^(?:located|based)\b/i.test(phrase) && COMPANY_STAFF_BEFORE.test(description.slice(Math.max(0, start - 40), start))) return false
+    return !NOT_A_WORK_SCOPE.test(phrase) && geographyMatches(phrase.replace(/\bEuropean\b(?!\s+Union)/gi, "Europe"), allowed)
+  })
 }
 
 function isEuropeanCountry(country: string): boolean {
@@ -249,6 +257,12 @@ export function classifyLocationEligibility(job: DiscoveredJob, profile: SearchP
   })
   const workUnclear = workModels.length > 0 && workModel === "unknown"
   if (workModels.length && workModel !== "unknown" && !workModels.includes(workModel)) return "ineligible"
+  // A remote-only profile needs some sign of remote work. Only judge a full
+  // description: shorter ones still go on to evidence hydration, which fetches it.
+  // Keep in sync with _work_model_status in matching/job_eligibility.py.
+  if (workUnclear && workModels.includes("remote") && !workModels.includes("hybrid") && !workModels.includes("onsite")
+    && job.descriptionKind === "full"
+    && !mentionsRemoteWork({ title: job.title, location: job.location, remoteScope: job.remoteScope, description })) return "ineligible"
   const allowed = eligibleRegions(profile)
   const excluded = unique([
     ...values(definition, "excluded_regions", "excluded_regions"),

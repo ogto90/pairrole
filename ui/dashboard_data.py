@@ -993,6 +993,10 @@ def _is_preference_mismatch(job: DashboardJob) -> bool:
 def _has_reviewable_mismatch(job: DashboardJob) -> bool:
     if job.review_status != "new" or job.duplicate_review_status == "pending":
         return False
+    # One definitive mismatch (e.g. no remote work) settles the listing even
+    # when another field is still unclear; it belongs in Archive, as on the server.
+    if job.decision.state == "not_actionable":
+        return False
     return (
         job.role_eligibility == "target_adjacent"
         or job.location_eligibility == "unclear"
