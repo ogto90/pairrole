@@ -38,7 +38,7 @@ def classify_work_model(
     structured = _source_model(structured_work_model)
     if structured != "unknown":
         return structured
-    text = re.sub(r"<[^>]*>", " ", f"{title}\n{description}")
+    text = re.sub(r"<[^<>]*>", " ", f"{title}\n{description}")
     text = re.sub(r"\bThis (?:is )?a (?:Full|Fully|100%)? ?Remote job,? the offer is available from:", "", text, flags=re.I)
     patterns: tuple[tuple[WorkModel, re.Pattern[str]], ...] = (
         ("hybrid", _HYBRID), ("onsite", _ONSITE), ("remote", _REMOTE),
