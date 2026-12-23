@@ -114,7 +114,7 @@ def main() -> None:
                 revision = supabase_data_revision()
                 manual_context = page_data(key, revision, load_manual_job_context, client, user_id=user_id)
                 if manual_context is PENDING:
-                    st.title("Add a job manually")
+                    st.title("Add a job")
                     loading_notice(key, revision)
                     return
                 cv_version_id, active_profile_id = manual_context
@@ -184,21 +184,59 @@ def main() -> None:
 
 
 _MANUAL_JOB_FORM_KEYS = (
+    "manual_job_fetch_url",
     "manual_job_jd",
     "manual_job_title",
     "manual_job_company",
+    "manual_job_location",
     "manual_job_listing_url",
 )
+_MANUAL_JOB_STATE_KEYS = (
+    "manual_job_added_result",
+    "manual_job_fetched",
+    "manual_job_fetch_error",
+    "manual_job_matches",
+    "manual_job_allow_duplicate_url",
+    "manual_job_draft",
+)
+# Review-form widget keys, mirrored in a plain draft so values survive runs in
+# which the form is hidden (Streamlit drops state for widgets it didn't draw).
+_MANUAL_JOB_DRAFT_KEYS = (
+    "manual_job_jd",
+    "manual_job_title",
+    "manual_job_company",
+    "manual_job_location",
+    "manual_job_listing_url",
+)
+
+
+def _save_manual_job_draft(*, fill_form: bool = True, **values: str) -> None:
+    """Remember review values; fill_form only before the form is drawn this run."""
+    draft = dict(st.session_state.get("manual_job_draft") or {})
+    draft.update({f"manual_job_{name}": value for name, value in values.items()})
+    st.session_state["manual_job_draft"] = draft
+    if fill_form:
+        for key, value in draft.items():
+            st.session_state[key] = value
+
+
+def _restore_manual_job_draft() -> None:
+    draft = st.session_state.get("manual_job_draft") or {}
+    for key in _MANUAL_JOB_DRAFT_KEYS:
+        if key not in st.session_state and key in draft:
+            st.session_state[key] = draft[key]
 
 
 def _clear_manual_job_form() -> None:
     for key in _MANUAL_JOB_FORM_KEYS:
         st.session_state[key] = ""
-    st.session_state.pop("manual_job_added_result", None)
+    for key in _MANUAL_JOB_STATE_KEYS:
+        st.session_state.pop(key, None)
 
 
 def _render_added_job_result(user_id: str, result: dict) -> None:
-    st.success(f"Job added · AI Fit {result['fit_score']}")
+    prefix = "Already on your board" if result.get("existing") else "Job added"
+    st.success(f"{prefix} · AI Fit {result['fit_score']}")
     if st.button("View job in Jobs", key="view-added-manual-job", type="primary"):
         from ui.dashboard_context import refresh_dashboard_data
 
@@ -211,28 +249,207 @@ def _render_added_job_result(user_id: str, result: dict) -> None:
         st.session_state["dashboard_search"] = f"{result['company']} {result['title']}"
         st.session_state.pop("manual_job_added_result", None)
         st.rerun()
-    st.button("Dismiss", key="dismiss-added-manual-job", on_click=_clear_manual_job_form)
+    st.button("Add another job", key="dismiss-added-manual-job", on_click=_clear_manual_job_form)
+
+
+def _rerun_add_job() -> None:
+    """Rerun just the Add Job fragment when possible, else the whole app."""
+    from streamlit.errors import StreamlitAPIException
+
+    try:
+        st.rerun(scope="fragment")
+    except StreamlitAPIException:
+        # Fragment-scoped reruns are refused while the fragment runs as part of a full run.
+        st.rerun()
+
+
+def _match_summary(row: dict) -> dict:
+    return {
+        "id": int(row["id"]),
+        "title": row.get("title") or "Untitled role",
+        "company": row.get("company") or "Unknown company",
+        "location": row.get("location"),
+        "source": row.get("source"),
+        "manual": row.get("source") in {"manual", "manual_history"},
+        "description": row.get("description") if row.get("description_kind") == "full" else None,
+        "description_kind": row.get("description_kind"),
+        "availability_status": row.get("availability_status"),
+    }
+
+
+def _lookup_existing_jobs(client: SupabaseRestClient, *, user_id: str, urls: list[str | None]) -> list[dict] | None:
+    """Existing board jobs for these URLs; None when the lookup itself failed."""
+    from ui.listing_import import find_existing_jobs
+
+    try:
+        return [_match_summary(row) for row in find_existing_jobs(client, user_id=user_id, urls=urls)]
+    except Exception:  # noqa: BLE001 - a failed duplicate check must not block adding the job
+        return None
+
+
+def _fetch_listing_into_form(client: SupabaseRestClient, *, user_id: str, url: str) -> None:
+    from ui.listing_import import ListingFetchError, fetch_listing
+
+    had_fetched_listing = bool(st.session_state.get("manual_job_fetched"))
+    for key in _MANUAL_JOB_STATE_KEYS:
+        st.session_state.pop(key, None)
+    listing = None
+    with st.spinner("Fetching the listing…"):
+        try:
+            listing = fetch_listing(url)
+        except ListingFetchError as exc:
+            st.session_state["manual_job_fetch_error"] = str(exc)
+        urls = [url] + ([listing.final_url, listing.application_url] if listing else [])
+        matches = _lookup_existing_jobs(client, user_id=user_id, urls=urls)
+    if listing:
+        _save_manual_job_draft(
+            jd=listing.description,
+            title=listing.title or "",
+            company=listing.company or "",
+            location=listing.location or "",
+            listing_url=url,
+        )
+        st.session_state["manual_job_fetched"] = {
+            "url": url,
+            "method_label": listing.method_label,
+            "warnings": list(listing.warnings),
+        }
+    elif had_fetched_listing:
+        # Don't pair the previous listing's details with this URL.
+        _save_manual_job_draft(jd="", title="", company="", location="", listing_url=url)
+    else:
+        # Keep anything typed by hand; just point the form at the new URL.
+        _save_manual_job_draft(listing_url=url)
+    st.session_state["manual_job_matches"] = {"url": url, "rows": matches or [], "failed": matches is None}
+
+
+def _rate_existing_job(
+    client: SupabaseRestClient, *, user_id: str, cv_version_id: int, active_profile_id: int, match: dict
+) -> None:
+    from ui.errors import user_facing_error
+    from ui.listing_import import existing_job_jd
+    from ui.manual_jd import rate_job_with_manual_jd
+
+    draft = st.session_state.get("manual_job_draft") or {}
+    jd = existing_job_jd(match, st.session_state.get("manual_job_jd") or draft.get("manual_job_jd"))
+    if not jd:
+        st.error(
+            "This job has no full description on your board yet. Open it in Jobs and use Fetch JD, "
+            "or add this listing as a separate job."
+        )
+        return
+    try:
+        with st.spinner("Rating job…"):
+            rating = rate_job_with_manual_jd(
+                client,
+                user_id=user_id,
+                cv_version_id=cv_version_id,
+                candidate_profile_id=active_profile_id,
+                job_id=match["id"],
+                jd_text=jd,
+            )
+    except Exception as exc:  # noqa: BLE001 - UI boundary: show any failure instead of a stack trace
+        cause = exc.__cause__ if exc.__cause__ else exc
+        st.error(f"{user_facing_error(cause)} Open the job in Jobs to review it.")
+        return
+    st.session_state["manual_job_added_result"] = {
+        "user_id": user_id,
+        "job_id": match["id"],
+        "title": match["title"],
+        "company": match["company"],
+        "fit_score": rating.get("fit_score"),
+        "existing": True,
+    }
+    _rerun_add_job()
+
+
+def _render_existing_matches(
+    client: SupabaseRestClient, *, user_id: str, cv_version_id: int, active_profile_id: int | None
+) -> bool:
+    """Show jobs already on the board for the current URL. True while they block adding."""
+    matches = st.session_state.get("manual_job_matches")
+    if not matches:
+        return False
+    if matches.get("failed"):
+        st.caption("Couldn't check whether this job is already on your board.")
+        return False
+    rows = matches.get("rows") or []
+    if not rows or st.session_state.get("manual_job_allow_duplicate_url") == matches.get("url"):
+        return False
+    noun = "This listing is" if len(rows) == 1 else f"{len(rows)} jobs for this listing are"
+    st.warning(f"{noun} already on your board. Rate the existing job instead of adding a copy.")
+    for match in rows:
+        with st.container(border=True):
+            details = [match["company"]]
+            if match.get("location"):
+                details.append(match["location"])
+            if match.get("manual"):
+                details.append("added manually")
+            if match.get("availability_status") == "expired":
+                details.append("marked expired")
+            st.markdown(f"**{match['title']}**  \n{' · '.join(details)}")
+            if st.button(
+                "Rate this job",
+                key=f"rate-existing-job-{match['id']}",
+                type="primary",
+                disabled=active_profile_id is None,
+            ):
+                _rate_existing_job(
+                    client, user_id=user_id, cv_version_id=cv_version_id,
+                    active_profile_id=active_profile_id, match=match,
+                )
+    if st.button("Add it as a separate job anyway", key="add-duplicate-manual-job"):
+        st.session_state["manual_job_allow_duplicate_url"] = matches.get("url")
+        _rerun_add_job()
+    return True
 
 
 @st.fragment
 def render_add_job(client: SupabaseRestClient, *, user_id: str, cv_version_id: int, active_profile_id: int | None) -> None:
     from ui.manual_jd import ManualJDValidationError
 
+    st.title("Add a job")
     result = st.session_state.get("manual_job_added_result")
     if result and result.get("user_id") == user_id:
-        st.title("Add a job manually")
         _render_added_job_result(user_id, result)
         return
 
-    st.title("Add a job manually")
-    st.caption("Paste a job description and it will be added to your job board and rated against your current profile.")
+    st.caption(
+        "Paste a listing URL and PairRole fills in the details for you to check. "
+        "The job is then added to your board and rated against your current profile."
+    )
     if active_profile_id is None:
         st.info("No candidate profile is available for rating yet. Upload your CV on the Profile page first.")
+
+    with st.form("fetch-manual-job"):
+        fetch_url = st.text_input("Listing URL", placeholder="https://...", key="manual_job_fetch_url")
+        fetch_clicked = st.form_submit_button("Fetch listing", type="primary")
+    if fetch_clicked:
+        if fetch_url.strip():
+            _fetch_listing_into_form(client, user_id=user_id, url=fetch_url.strip())
+        else:
+            st.error("Enter the listing URL to fetch.")
+
+    if _render_existing_matches(client, user_id=user_id, cv_version_id=cv_version_id, active_profile_id=active_profile_id):
+        return
+
+    fetched = st.session_state.get("manual_job_fetched")
+    fetch_error = st.session_state.get("manual_job_fetch_error")
+    if fetched:
+        st.success(f"Filled in from {fetched['method_label']}. Check the details, then add the job.")
+        for warning in fetched.get("warnings") or []:
+            st.warning(warning)
+    elif fetch_error:
+        st.error(f"{fetch_error} You can paste the description below instead.")
+
+    st.subheader("Review job details" if fetched else "Or enter the details yourself")
+    _restore_manual_job_draft()
     with st.form("add-manual-job"):
-        jd = st.text_area("Job description *", height=360, placeholder="Paste the complete job description here…", key="manual_job_jd")
         title = st.text_input("Job title *", key="manual_job_title")
         company = st.text_input("Company *", key="manual_job_company")
+        location = st.text_input("Location", key="manual_job_location", placeholder="e.g. Remote · Europe, or Vienna, Austria")
         listing_url = st.text_input("Listing URL *", placeholder="https://...", key="manual_job_listing_url")
+        jd = st.text_area("Job description *", height=360, placeholder="Paste the complete job description here…", key="manual_job_jd")
         submitted = st.form_submit_button("Add & Rate", type="primary", disabled=active_profile_id is None)
         dismissed = st.form_submit_button("Clear form", on_click=_clear_manual_job_form)
     if dismissed:
@@ -253,6 +470,16 @@ def render_add_job(client: SupabaseRestClient, *, user_id: str, cv_version_id: i
     if missing_fields:
         st.error("Complete all required fields: " + ", ".join(missing_fields) + ".")
         return
+    # Check for an existing job when the URL was typed here rather than fetched.
+    checked = st.session_state.get("manual_job_matches") or {}
+    if checked.get("url") != listing_url.strip():
+        matches = _lookup_existing_jobs(client, user_id=user_id, urls=[listing_url.strip()])
+        st.session_state["manual_job_matches"] = {"url": listing_url.strip(), "rows": matches or [], "failed": matches is None}
+        if matches:
+            _save_manual_job_draft(
+                fill_form=False, jd=jd, title=title, company=company, location=location, listing_url=listing_url.strip(),
+            )
+            _rerun_add_job()
     try:
         with st.spinner("Adding and rating job…"):
             result = create_and_rate_manual_job(
@@ -264,6 +491,7 @@ def render_add_job(client: SupabaseRestClient, *, user_id: str, cv_version_id: i
                 title=title,
                 company=company,
                 listing_url=listing_url,
+                location=location,
             )
     except (ManualJDValidationError, ValueError) as exc:
         st.error(str(exc))
@@ -282,7 +510,6 @@ def render_add_job(client: SupabaseRestClient, *, user_id: str, cv_version_id: i
         "fit_score": score,
     }
     _render_added_job_result(user_id, st.session_state["manual_job_added_result"])
-
 
 if __name__ == "__main__":
     main()

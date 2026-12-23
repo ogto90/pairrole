@@ -101,6 +101,7 @@ def create_or_reuse_manual_job(
     title: str,
     company: str,
     listing_url: str,
+    location: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Create or reuse a private manual listing using normalized JD identity."""
 
@@ -108,6 +109,9 @@ def create_or_reuse_manual_job(
     title_value = _required_metadata(title, "job title", max_length=180)
     company_value = _required_metadata(company, "company name", max_length=140)
     url = normalize_listing_url(listing_url)
+    location_value = _clean_metadata(location)
+    if location_value and len(location_value) > 200:
+        raise ValueError("The location must be 200 characters or fewer.")
     jd_sha256 = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
     existing = _manual_rows(client, user_id=user_id, jd_sha256=jd_sha256)
     if existing:
@@ -119,30 +123,30 @@ def create_or_reuse_manual_job(
             updates["company"] = company_value
         if url != row.get("application_url"):
             updates["application_url"] = url
+        if location_value and location_value != row.get("location"):
+            updates["location"] = location_value
         if updates:
             rows = client.json_request("PATCH", f"/rest/v1/jobs?id=eq.{row['id']}", updates, prefer="return=representation")
             if isinstance(rows, list) and len(rows) == 1:
                 row = rows[0]
         return row, False
 
-    rows = client.json_request(
-        "POST",
-        "/rest/v1/jobs",
-        {
-            "source": "manual",
-            "source_job_id": None,
-            "source_url": None,
-            "application_url": url,
-            "company": company_value,
-            "title": title_value,
-            "description": normalized,
-            "description_kind": "full",
-            "availability_status": "active",
-            "manual_owner_user_id": user_id,
-            "manual_jd_sha256": jd_sha256,
-        },
-        prefer="return=representation",
-    )
+    payload: dict[str, Any] = {
+        "source": "manual",
+        "source_job_id": None,
+        "source_url": None,
+        "application_url": url,
+        "company": company_value,
+        "title": title_value,
+        "description": normalized,
+        "description_kind": "full",
+        "availability_status": "active",
+        "manual_owner_user_id": user_id,
+        "manual_jd_sha256": jd_sha256,
+    }
+    if location_value:
+        payload["location"] = location_value
+    rows = client.json_request("POST", "/rest/v1/jobs", payload, prefer="return=representation")
     if not isinstance(rows, list) or len(rows) != 1:
         raise PersistenceError("Expected one inserted manual job.")
     return rows[0], True
@@ -158,6 +162,7 @@ def create_and_rate_manual_job(
     title: str,
     company: str,
     listing_url: str,
+    location: str | None = None,
 ) -> dict[str, Any]:
     """Save/reuse the job, then perform the existing cache-or-one-call rating."""
 
@@ -168,6 +173,7 @@ def create_and_rate_manual_job(
         title=title,
         company=company,
         listing_url=listing_url,
+        location=location,
     )
     try:
         rating = rate_job_with_manual_jd(

@@ -118,3 +118,29 @@ def test_manual_job_requires_all_fields_before_any_supabase_request(field, value
         create_or_reuse_manual_job(client, **params)
     assert client.reads == []
     assert client.posts == []
+
+
+def test_manual_job_stores_a_reviewed_location():
+    client = FakeManualClient()
+    row, _ = create_or_reuse_manual_job(
+        client, user_id="user-1", jd_text=JD, title="Lead Security Engineer",
+        company="Acme Security", listing_url="https://example.test/job", location="  Remote ·  Austria ",
+    )
+    assert row["location"] == "Remote · Austria"
+
+
+def test_manual_job_without_location_leaves_it_unset():
+    client = FakeManualClient()
+    create_or_reuse_manual_job(
+        client, user_id="user-1", jd_text=JD, title="Lead Security Engineer",
+        company="Acme Security", listing_url="https://example.test/job", location="   ",
+    )
+    assert "location" not in client.posts[0][2]
+
+
+def test_manual_job_rejects_an_overlong_location():
+    with pytest.raises(ValueError, match="200 characters"):
+        create_or_reuse_manual_job(
+            FakeManualClient(), user_id="user-1", jd_text=JD, title="Lead Security Engineer",
+            company="Acme Security", listing_url="https://example.test/job", location="x" * 201,
+        )
