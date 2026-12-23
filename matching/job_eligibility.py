@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .job_description import is_usable_full_job_description
-from .work_model import classify_work_model
+from .work_model import classify_work_model, mentions_remote_work
 
 ROLE_TARGET_MATCH = "target_match"
 ROLE_TARGET_ADJACENT = "target_adjacent"
@@ -222,11 +222,22 @@ _NOT_A_WORK_SCOPE = re.compile(
     r"|only|except|excluding|not)\b",
     re.I,
 )
+# "800+ experts located across EMEA" or "teams based in Europe" describe the
+# company's staff, not where this role can be done.
+_COMPANY_STAFF_BEFORE = re.compile(
+    r"\b(?:experts?|employees|people|staff|colleagues|consultants|engineers|professionals|members|teams?|offices?|hubs?)"
+    r"\s+(?:are\s+)?$",
+    re.I,
+)
 
 
 def _eu_wide_work_statement(text: str, accepted: set[str]) -> bool:
     for match in _EU_WIDE_WORK.finditer(text):
         phrase = match.group(0)
+        if re.match(r"(?:located|based)\b", phrase, re.I) and _COMPANY_STAFF_BEFORE.search(
+            text[max(0, match.start() - 40):match.start()]
+        ):
+            continue
         region = re.sub(r"\bEuropean\b(?!\s+Union)", "Europe", phrase, flags=re.I)
         if not _NOT_A_WORK_SCOPE.search(phrase) and _canonical_geographies(region) & accepted:
             return True
@@ -434,6 +445,13 @@ def _work_model_status(
         title=title, location=location, remote_scope=remote_scope, description=description
     )
     if model == "unknown":
+        # A remote-only profile needs some sign of remote work. Listings that
+        # never mention it (most city-only LinkedIn listings) are almost always
+        # hybrid or on-site, so they don't belong in Needs attention.
+        if "remote" in accepted and not accepted & {"hybrid", "onsite"} and not mentions_remote_work(
+            title=title, location=location, remote_scope=remote_scope, description=description,
+        ):
+            return "ineligible", "The listing doesn't mention remote work; the profile accepts remote only."
         return "unclear", "The listing does not say whether the role is remote, hybrid or on-site."
     # Employee choice includes every arrangement, so it satisfies any preference.
     if model == "flexible" or model in accepted:

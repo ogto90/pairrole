@@ -422,7 +422,8 @@ def test_city_only_listing_needs_work_model_acceptance_before_it_is_rateable():
     Track risk trends, identify systemic weaknesses, and prioritize improvements across portfolios.
     Support incident investigations involving application behavior, customer data, or exposed credentials.
     Explain security tradeoffs clearly while balancing usability, resilience, and delivery constraints.
-    Collaborate across distributed teams to strengthen secure development habits and shared ownership."""
+    Collaborate across distributed teams to strengthen secure development habits and shared ownership.
+    Benefits: flexible hours and a home office allowance."""
     rows = [{
             "id": 92, "source": "ashby", "company": "Staffbase",
             "title": "Senior Product Security Engineer", "location": "Vienna, Austria",
@@ -457,6 +458,29 @@ def test_city_only_listing_needs_work_model_acceptance_before_it_is_rateable():
     assert accepted.work_model_eligibility == "eligible"
     assert accepted.actionable
     assert accepted.ready_to_rate
+
+
+def test_listing_that_never_mentions_remote_work_leaves_needs_attention_for_remote_only_profile():
+    # A London office listing with no word about remote work is almost always
+    # hybrid or on-site; a remote-only profile files it as a preference mismatch.
+    description = "English required. " + "Lead application security reviews and threat modelling for product teams. " * 12
+    rows = [{
+        "id": 93, "source": "linkedin-search", "company": "Example",
+        "title": "Senior Product Security Engineer", "location": "London, England, United Kingdom",
+        "remote_scope": None, "source_url": "https://example.test/93",
+        "description": description, "description_kind": "full", "availability_status": "active",
+    }]
+    profile = {"definition": {
+        "target_titles": ["Senior Product Security Engineer"], "remote_only": True,
+        "work_models": ["remote"], "allowed_regions": ["Austria", "EU", "Europe", "worldwide"],
+        "eligibility_constraints": {"remote_scope": "Austria/EU/Europe/worldwide"},
+    }}
+    listing = merge_dashboard_rows(rows, [], [], search_profile=profile)[0]
+    assert listing.work_model_eligibility == "ineligible"
+    assert listing.decision.state == "not_actionable"
+    assert listing.decision.primary_reason_code == "work_model_incompatible"
+    assert listing.decision.primary_reason_label == "Remote requirement not met"
+    assert not filter_dashboard_jobs([listing], review_status="Needs attention")
 
 
 def test_manual_failed_verification_reason_remains_visible_in_pending():

@@ -482,14 +482,16 @@ def test_manual_jd_is_saved_for_review_when_location_preference_blocks_fit():
     client = FakeManualClient()
     client.job.update(location="Korntal-Münchingen", remote_scope=None)
     ai = FakeAI(score=76)
+    # A vague mention keeps the work model open for review rather than ruled out.
+    jd_text = VALID_JD + "\nBenefits include a home office allowance."
 
     with pytest.raises(ManualJDReviewRequired, match="job description was saved"):
         rate_job_with_manual_jd(
             client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
-            job_id=8, jd_text=VALID_JD, ai_client=ai,
+            job_id=8, jd_text=jd_text, ai_client=ai,
         )
 
-    assert client.job["description"] == normalize_manual_jd(VALID_JD)
+    assert client.job["description"] == normalize_manual_jd(jd_text)
     assert client.job["description_kind"] == "full"
     assert not any(write[0] == "POST" and write[1].startswith("/rest/v1/job_match_assessments") for write in client.writes)
     assert ai.calls == 0
@@ -503,7 +505,7 @@ def test_manual_jd_is_saved_for_review_when_location_preference_blocks_fit():
     with pytest.raises(ManualJDReviewRequired, match="the work model still needs your review"):
         rate_job_with_manual_jd(
             client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
-            job_id=8, jd_text=VALID_JD, ai_client=ai,
+            job_id=8, jd_text=jd_text, ai_client=ai,
         )
     assert ai.calls == 0
 
@@ -513,10 +515,36 @@ def test_manual_jd_is_saved_for_review_when_location_preference_blocks_fit():
     }]
     result = rate_job_with_manual_jd(
         client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
-        job_id=8, jd_text=VALID_JD, ai_client=ai,
+        job_id=8, jd_text=jd_text, ai_client=ai,
     )
     assert result["fit_score"] == 76
     assert ai.calls == 1
+
+
+def test_manual_jd_without_any_remote_mention_is_refused_for_remote_only_profile():
+    client = FakeManualClient()
+    client.job.update(location="Korntal-Münchingen", remote_scope=None)
+    ai = FakeAI(score=76)
+
+    with pytest.raises(ManualJDOperationError, match="doesn't mention remote work") as error:
+        rate_job_with_manual_jd(
+            client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
+            job_id=8, jd_text=VALID_JD, ai_client=ai,
+        )
+    assert not isinstance(error.value, ManualJDReviewRequired)
+    assert client.job["description"] == normalize_manual_jd(VALID_JD)
+    assert ai.calls == 0
+
+    # Accepting both preferences for this one listing still allows Fit.
+    client.preference_overrides = [{
+        "user_id": "user-1", "job_id": 8,
+        "overridden_preferences": ["location", "work_model"], "is_active": True,
+    }]
+    result = rate_job_with_manual_jd(
+        client, user_id="user-1", cv_version_id=2, candidate_profile_id=7,
+        job_id=8, jd_text=VALID_JD, ai_client=ai,
+    )
+    assert result["fit_score"] == 76
 
 
 def test_manual_jd_that_states_remote_work_resolves_an_unknown_work_model():

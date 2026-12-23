@@ -102,8 +102,9 @@ def test_manual_location_decision_resolves_only_unclear_location():
     assert base.location == "eligible"
     assert approved.location == "eligible"
     assert rejected.location == "ineligible"
-    # "Vienna" alone does not say the role is remote, so it needs review.
-    assert approved.work_model == base.work_model == "unclear"
+    # "Vienna" alone never mentions remote work, so a remote-only profile rules
+    # it out; approving the location doesn't change the work model.
+    assert approved.work_model == base.work_model == "ineligible"
     assert not approved.actionable
 
 
@@ -439,7 +440,9 @@ def test_marketing_global_words_do_not_make_a_city_listing_eligible():
     # office city may still allow remote work across the EU, so it needs review.
     assert result.location == "unclear"
     assert "Germany" in result.location_reason
-    assert result.work_model == "unclear"
+    # The description never mentions remote work, so the remote-only profile
+    # rules the listing out on its work model.
+    assert result.work_model == "ineligible"
     assert not result.actionable
 
 
@@ -554,3 +557,17 @@ def test_a_european_country_outside_the_profile_regions_stays_ineligible():
         description="Remote work within the EU." + EU_FILLER, profile=us_only,
     )
     assert result.location == "ineligible"
+
+
+def test_company_staff_located_across_emea_is_not_a_remote_scope():
+    # Devoteam: "800+ experts located across EMEA" is about the company.
+    result = assess_discovered_job(
+        title="Application Security Engineer", location="Lisboa, Lisbon, Portugal", remote_scope=None,
+        description=(
+            "With our 800+ experts located across EMEA, we secure large companies. "
+            "This is a remote role. " + "Run security assessments for clients. " * 12
+        ),
+        profile=profile(**REMOTE_EUROPE_PROFILE),
+    )
+    assert result.location == "unclear"
+    assert "Portugal" in result.location_reason

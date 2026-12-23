@@ -8,7 +8,8 @@ from matching.work_model import classify_work_model
 
 CASES = json.loads((Path(__file__).parent / "fixtures" / "work_model_cases.json").read_text())
 PROFILE = {"definition": {"remote_only": True, "work_models": ["remote"], "allowed_regions": ["Austria", "Europe", "worldwide"]}}
-# PROFILE accepts only remote work; an unstated work model needs the user's review.
+# PROFILE accepts only remote work. An unstated work model needs the user's review
+# only when the listing mentions remote work at all ("remote_only_status").
 EXPECTED_STATUS = {"remote": "eligible", "unknown": "unclear", "hybrid": "ineligible", "onsite": "ineligible"}
 
 
@@ -24,7 +25,7 @@ def test_shared_work_model_case(case):
         remote_scope=case.get("structured_work_model") or case.get("remote_scope"),
         description=case.get("description", ""), profile=PROFILE,
     )
-    assert result.work_model == EXPECTED_STATUS[case["expected"]]
+    assert result.work_model == case.get("remote_only_status", EXPECTED_STATUS[case["expected"]])
 
 
 
@@ -38,7 +39,15 @@ def test_city_only_listing_needs_work_model_review_until_confirmed_or_accepted()
             "eligibility_constraints": {"remote_scope": "Austria/EU/EEA/Europe"},
         }
     }
-    description = "Senior Product Security Engineer. English required. " + "Build product security practices. " * 12
+    description = (
+        "Senior Product Security Engineer. English required. " + "Build product security practices. " * 12
+        + "Benefits include a home office allowance."
+    )
+    silent = assess_discovered_job(
+        title="Senior Product Security Engineer", location="Vienna, Austria",
+        remote_scope=None, description=description.replace("Benefits include a home office allowance.", ""),
+        profile=profile,
+    )
     unresolved = assess_discovered_job(
         title="Senior Product Security Engineer", location="Vienna, Austria",
         remote_scope=None, description=description, profile=profile,
@@ -55,6 +64,10 @@ def test_city_only_listing_needs_work_model_review_until_confirmed_or_accepted()
         preference_overrides=["work_model"],
     )
 
+    # No word about remote work: a remote-only profile rules it out.
+    assert silent.work_model == "ineligible"
+    assert "doesn't mention remote work" in silent.work_model_reason
+    # A vague mention ("home office allowance") still needs the user's review.
     assert unresolved.work_model == "unclear"
     assert unresolved.location == "eligible"
     assert not unresolved.actionable
@@ -87,3 +100,12 @@ def test_profile_without_work_model_preference_is_unrestricted():
     )
     assert result.work_model == "eligible"
     assert result.actionable
+
+
+def test_profile_accepting_hybrid_keeps_unstated_work_model_unclear():
+    result = assess_discovered_job(
+        title="Security Engineer", location="London, United Kingdom", remote_scope=None,
+        description="Build security tooling. " * 20,
+        profile={"definition": {"target_titles": ["Security Engineer"], "work_models": ["remote", "hybrid"]}},
+    )
+    assert result.work_model == "unclear"
