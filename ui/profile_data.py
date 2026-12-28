@@ -124,6 +124,15 @@ def _load_profile_context_uncached(client: SupabaseRestClient, user_id: str) -> 
     return {"cv": cv, "cv_history": cvs, "candidate": candidate, "search_profile": search}
 
 
+def base_cv_source_filename(cv: dict[str, Any]) -> str:
+    """A safe download name for the base CV's LaTeX source, from its label or path."""
+    for candidate in (cv.get("label"), cv.get("file_path")):
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", PurePosixPath(str(candidate or "")).name).strip("._")
+        if name:
+            return name if name.lower().endswith(".tex") else f"{name}.tex"
+    return "base_cv.tex"
+
+
 def validate_latex_upload(filename: str, data: bytes) -> str:
     """Reject empty, binary, oversized, or structurally incomplete uploads."""
     if not filename.lower().endswith(".tex"):
