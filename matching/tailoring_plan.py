@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .cv_template import CVTemplate
 from .holistic_matcher import CandidateProjection
-from .tailoring_guardrails import TailoringGuardrails, bank_container
+from .tailoring_guardrails import TailoringGuardrails, bank_container, bullet_limits, kept_bullets
 
 PLAN_SCHEMA_VERSION = "tailoring_plan_v1"
 
@@ -44,7 +44,10 @@ OPERATIONS, IN ORDER OF PREFERENCE
 3. Choose an approved alternative headline or summary when its use_when fits the job better than the current one.
 4. Insert a bank bullet into its own container when it answers a hard or core requirement better than an existing bullet; pair it with removing a less relevant bullet if space is tight.
 5. Rewrite a unit only when its wording hides relevant evidence that its sources support. Editable headline lines and the summary are the usual candidates.
-6. Remove a unit only when space is needed for something more relevant to this job.
+6. Remove a unit only when space is needed for something more relevant to this job, or to meet guardrails.bullet_limits.
+
+BULLET LIMITS
+guardrails.bullet_limits, when present, gives the most bullets each listed role or project may show, keyed by container id. If a container would show more, counting bank bullets you insert, remove its least relevant bullets for this job with action "remove", each with a reason tied to the job, so the strongest evidence stays. Never remove a unit marked "keep": true; you may still move it or rewrite it. Code removes any bullets still over a limit in trim_order.
 
 RULES FOR ANY NEW TEXT
 - Cite in evidence_ids every unit, bank or fact id the text is based on. The text may combine, compress, reorder or clarify that evidence. It may not add anything to it.
@@ -64,7 +67,7 @@ If the job asks for something the evidence does not support, do not cover it up.
 OUTPUT
 Return only the plan in the required structure.
 - Give every change a one-sentence reason tied to a named job requirement.
-- trim_order: unit ids to remove first if the document runs over the page limit, least relevant first. Never include locked units.
+- trim_order: unit ids to remove first if the document runs over the page limit or a container is over its bullet limit, least relevant first. Never include locked units or units marked keep.
 - coverage: one entry per important job requirement: "evidenced" (the CV already shows it clearly), "surfaced" (your plan made existing evidence visible), "underemphasized" (supported, but space or rules kept it low), or "gap" (not supported). Point to unit ids where relevant."""
 
 
@@ -142,11 +145,14 @@ def model_units(template: CVTemplate, guardrails: TailoringGuardrails) -> list[d
     """Units as the model sees them; configured headline lines are unlocked."""
 
     editable = set(guardrails.editable_headline_lines)
+    kept = kept_bullets(guardrails, template)
     views: list[dict[str, Any]] = []
     for unit in template.units:
         view = unit.model_view()
         if unit.kind == "headline":
             view["locked"] = int(unit.id.split(".")[1]) not in editable
+        if unit.id in kept:
+            view["keep"] = True
         views.append(view)
     return views
 
@@ -170,7 +176,7 @@ def build_model_input(
             {"id": item.id, "container_id": containers.get(item.id), "text": item.text}
             for item in guardrails.bank
         ],
-        "guardrails": guardrails.model_view(page_limit=page_limit),
+        "guardrails": guardrails.model_view(page_limit=page_limit, bullet_limits=bullet_limits(guardrails, template)),
         "candidate_profile": candidate_projection.model_dump(mode="json"),
         "job": {"title": job_title, "description": job_description},
     }

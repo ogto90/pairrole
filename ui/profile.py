@@ -140,11 +140,17 @@ def _render_tailoring_guardrails(client: SupabaseRestClient, user_id: str, cv: d
     with st.expander("Review tailoring guardrails", expanded=not review["confirmed"]):
         if guardrails.editable_headline_lines:
             st.markdown("**Editable headline lines:** " + ", ".join(str(line) for line in guardrails.editable_headline_lines))
+        limits = [f"{item.role}: {item.max_bullets}" for item in guardrails.bullet_limit]
+        if guardrails.max_role_bullets is not None:
+            limits.insert(0, f"every role: {guardrails.max_role_bullets}")
+        if limits:
+            st.markdown("**Most bullets shown:** " + " · ".join(limits))
         sections = (
             ("Locked text (kept exactly)", [f"“{text}”" for text in guardrails.locked_text]),
             ("Never claim", [f"{item.claim} ({item.id})" + (f" — allowed in {', '.join(item.except_sections)}" if item.except_sections else "") for item in guardrails.do_not_claim]),
             ("Facts", [f"{item.text} ({item.id}{', ' + item.role if item.role else ''})" for item in guardrails.fact]),
             ("Bullet bank", [f"{item.text} ({item.id}, {item.role})" for item in guardrails.bank]),
+            ("Always kept bullets", [f"“{text}”" for text in guardrails.keep_bullets]),
             ("Alternative headlines", [f"{' / '.join(item.lines)} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_headline]),
             ("Alternative summaries", [f"{item.text} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_summary]),
         )

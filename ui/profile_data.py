@@ -290,6 +290,7 @@ def tailoring_review(source: str, cv_row: dict[str, Any]) -> dict[str, Any]:
             "fact": len(guardrails.fact) if guardrails else 0,
             "bank bullet": len(guardrails.bank) if guardrails else 0,
             "alternative": len(guardrails.alt_headline) + len(guardrails.alt_summary) if guardrails else 0,
+            **({"kept bullet": len(guardrails.keep_bullets)} if guardrails and guardrails.keep_bullets else {}),
         },
     }
 

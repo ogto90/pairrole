@@ -114,3 +114,71 @@ def test_alternative_summary_that_drops_locked_text_is_flagged():
     guardrails = parse_guardrails(RAW.replace(" First security hire at Example Corp.\"", "\""))
     assert guardrails is not None
     assert alternative_warnings(guardrails, TEMPLATE) == ["alt_summary as-vuln drops locked text and will always be rejected"]
+
+
+def with_limits(raw: str = RAW, *, top: str = "", tables: str = "") -> str:
+    """Add top-level keys after page_limit and tables at the end of the block."""
+
+    if top:
+        raw = raw.replace("% page_limit = 1\n", "% page_limit = 1\n" + top, 1)
+    if tables:
+        raw = raw.replace("% <<< pairrole-tailoring-guardrails", tables + "% <<< pairrole-tailoring-guardrails", 1)
+    return raw
+
+
+LIMITS = with_limits(
+    top='% max_role_bullets = 3\n% keep_bullets = ["Ran threat modeling sessions"]\n',
+    tables='%\n% [[bullet_limit]]\n% role = "Example Corp"\n% max_bullets = 2\n',
+)
+
+
+def test_bullet_limits_and_kept_bullets_resolve_to_units():
+    from matching.tailoring_guardrails import bullet_limits, kept_bullets
+
+    guardrails = parse_guardrails(LIMITS)
+    assert guardrails is not None
+    assert check_guardrails_against_template(guardrails, TEMPLATE) == []
+    # max_role_bullets covers roles only; bullet_limit overrides it and can name a project.
+    assert bullet_limits(guardrails, TEMPLATE) == {"role.example-corp": 2, "role.sample-systems-gmbh": 3}
+    assert kept_bullets(guardrails, TEMPLATE) == {"role.example-corp.b02"}
+    project = parse_guardrails(with_limits(tables='%\n% [[bullet_limit]]\n% role = "Lab Scanner"\n% max_bullets = 1\n'))
+    assert bullet_limits(project, TEMPLATE) == {"project.lab-scanner": 1}
+    assert bullet_limits(parse_guardrails(RAW), TEMPLATE) == {}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (with_limits(tables='%\n% [[bullet_limit]]\n% role = "Nowhere"\n% max_bullets = 2\n'),
+         "bullet_limit Nowhere: role must match exactly one role employer or project name (found 0)"),
+        (with_limits(top='% keep_bullets = ["Ran"]\n'), "keep_bullets entry must match exactly one bullet (found 2): Ran"),
+        (with_limits(top='% keep_bullets = ["Not a bullet"]\n'), "keep_bullets entry must match exactly one bullet (found 0): Not a bullet"),
+        (with_limits(top='% max_role_bullets = 1\n% keep_bullets = ["Ran threat modeling", "Introduced SAST"]\n'),
+         "keep_bullets keeps 2 bullets in role.example-corp, more than its limit of 1"),
+    ],
+)
+def test_bullet_limit_cross_checks(raw, expected):
+    guardrails = parse_guardrails(raw)
+    assert guardrails is not None
+    assert expected in check_guardrails_against_template(guardrails, TEMPLATE)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (with_limits(top="% max_role_bullets = 0\n"), "max_role_bullets"),
+        (with_limits(top='% keep_bullets = [" "]\n'), "keep_bullets entries must not be empty"),
+        (with_limits(tables='%\n% [[bullet_limit]]\n% role = "Example Corp"\n% max_bullets = 2\n%\n% [[bullet_limit]]\n% role = "Example Corp"\n% max_bullets = 3\n'),
+         "more than one bullet_limit for: Example Corp"),
+        (with_limits(tables='%\n% [[bullet_limit]]\n% role = "Example Corp"\n% max = 2\n'), "unknown key bullet_limit.0.max"),
+    ],
+)
+def test_malformed_bullet_limits_fail_clearly(raw, expected):
+    with pytest.raises(GuardrailsError, match=expected):
+        parse_guardrails(raw)
+
+
+def test_model_view_lists_bullet_limits_only_when_set():
+    guardrails = parse_guardrails(LIMITS)
+    assert "bullet_limits" not in guardrails.model_view(page_limit=1)
+    assert guardrails.model_view(page_limit=1, bullet_limits={"role.example-corp": 2})["bullet_limits"] == {"role.example-corp": 2}

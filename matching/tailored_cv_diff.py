@@ -18,7 +18,7 @@ from .cv_template import (
     read_command,
     strip_latex_comments,
 )
-from .tailoring_guardrails import GuardrailsError, parse_guardrails
+from .tailoring_guardrails import GuardrailsError, bank_container, bullet_limits, parse_guardrails
 from .tailoring_plan import TailoringPlan
 
 
@@ -240,8 +240,13 @@ def _unit_label(template: CVTemplate | None, unit_id: str) -> str:
     return unit.section.title() if unit.kind == "summary" else unit_id
 
 
-def describe_plan(base_source: str, plan_json: dict[str, Any]) -> tuple[PlanChange, ...]:
-    """Every change in a stored plan, with base text, new text, requirement and reason."""
+def describe_plan(
+    base_source: str, plan_json: dict[str, Any], report: dict[str, Any] | None = None,
+) -> tuple[PlanChange, ...]:
+    """Every change in a stored plan, with base text, new text, requirement and reason.
+
+    ``report`` adds the bullets removed after the plan to meet bullet limits.
+    """
 
     plan = TailoringPlan.model_validate(plan_json)
     try:
@@ -280,6 +285,17 @@ def describe_plan(base_source: str, plan_json: dict[str, Any]) -> tuple[PlanChan
         changes.append(PlanChange(
             edit.action, _unit_label(template, edit.unit_id), text_of(edit.unit_id),
             edit.new_text or "" if edit.action == "rewrite" else "", edit.requirement, edit.reason,
+        ))
+    limits = bullet_limits(guardrails, template) if guardrails and template else {}
+    for unit_id in (report or {}).get("limit_trims") or []:
+        unit = template.unit(str(unit_id)) if template else None
+        container_id = unit.container if unit else (bank_container(guardrails, template).get(str(unit_id)) if guardrails and template else None)
+        limit = limits.get(container_id) if container_id else None
+        label = _unit_label(template, str(unit_id)) if unit else f"{_container_name(template, container_id or str(unit_id))} · from bullet bank"
+        changes.append(PlanChange(
+            "remove", label, text_of(str(unit_id)), "",
+            f"Bullet limit{f' ({limit})' if limit else ''}",
+            "Over the bullet limit for this section; ranked least relevant to this job.",
         ))
     for insertion in plan.insertions:
         changes.append(PlanChange(

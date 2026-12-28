@@ -313,6 +313,8 @@ def check_lines(report: dict[str, Any]) -> list[str]:
         lines.append(f"Pages: {report['page_count']} of {report.get('page_limit')} allowed.")
     if report.get("changed_unit_ratio") is not None:
         lines.append(f"Changed units: {float(report['changed_unit_ratio']):.0%} ({report.get('changed_units')} of {report.get('editable_units')}).")
+    if report.get("limit_trims"):
+        lines.append("Removed for bullet limits: " + ", ".join(str(item) for item in report["limit_trims"]) + ".")
     if report.get("trims"):
         lines.append("Trimmed to fit: " + ", ".join(str(item) for item in report["trims"]) + ".")
     lines.append("Guardrails: " + ("owner-confirmed" if report.get("guardrails_present") else "none in this CV (defaults)") + ".")
@@ -351,7 +353,7 @@ def _render_tailoring_review(context: DiffContext) -> None:
     tabs = st.tabs(["Changes and reasons", "Job requirement coverage", "Checks"])
     with tabs[0]:
         try:
-            changes = describe_plan(context.base_source, plan)
+            changes = describe_plan(context.base_source, plan, report)
         except ValueError:
             st.error("The stored tailoring plan could not be read.")
             changes = ()

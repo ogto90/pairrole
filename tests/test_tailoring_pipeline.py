@@ -255,3 +255,95 @@ def test_v4_rows_are_never_reused_as_v5_cache(monkeypatch):
     result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
     assert result["created"] is True and ai.calls == 1
     assert len(client.rows) == 2
+
+
+def limited(*, top: str = "", limit: int | None = None, page_limit: int = 1) -> str:
+    """The fixture CV with bullet-limit guardrails added to its block."""
+
+    source = TEMPLATE_CV.replace("% page_limit = 1\n", f"% page_limit = {page_limit}\n{top}", 1)
+    if limit is not None:
+        source = source.replace(
+            "% <<< pairrole-tailoring-guardrails",
+            f'%\n% [[bullet_limit]]\n% role = "Example Corp"\n% max_bullets = {limit}\n% <<< pairrole-tailoring-guardrails',
+            1,
+        )
+    return source
+
+
+def generate_limited(monkeypatch, source, value, pages=1):
+    client = FakeTailoredClient(source)
+    ai = FakeTailoredAI(value)
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler(pages, []))
+    result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    tex = next(data for _, path, data, _ in client.uploads if path.endswith(".tex")).decode()
+    return result["row"]["tailoring_report"], tex, ai
+
+
+def test_bullet_limit_removes_trim_order_first_then_the_bottom_of_the_order(monkeypatch):
+    value = VALID.model_copy(update={"trim_order": ["role.example-corp.b04"]})
+    report, tex, ai = generate_limited(monkeypatch, limited(limit=2), value)
+    # b04 from trim_order, then b03, the last bullet left in the plan's order.
+    assert report["limit_trims"] == ["role.example-corp.b04", "role.example-corp.b03"]
+    assert report["trims"] == []
+    assert "2 bullets removed to meet the bullet limits." in report["warnings"]
+    assert "secure coding guidance" not in tex and "1,450 findings" not in tex
+    assert tex.index("Ran threat modeling") < tex.index("Introduced SAST")
+    content = ai.requests[0]["input"][1]["content"]
+    assert '"bullet_limits":{"role.example-corp":2}' in content
+    assert "BULLET LIMITS" in ai.requests[0]["input"][0]["content"]
+
+
+def test_kept_and_protected_bullets_are_removed_last(monkeypatch):
+    keep = '% keep_bullets = ["Support incident response"]\n'
+    value = VALID.model_copy(update={"trim_order": ["role.example-corp.b02"]})  # b02 is cited for a hard requirement
+    report, tex, ai = generate_limited(monkeypatch, limited(top=keep, limit=2), value)
+    assert report["limit_trims"] == ["role.example-corp.b04", "role.example-corp.b01"]
+    assert "Support incident response" in tex and "Ran threat modeling" in tex
+    assert not any("hard or core requirement was removed" in warning for warning in report["warnings"])
+    assert '"keep":true' in ai.requests[0]["input"][1]["content"]
+    report, _, _ = generate_limited(monkeypatch, limited(top=keep, limit=1), value)
+    assert report["limit_trims"] == ["role.example-corp.b04", "role.example-corp.b01", "role.example-corp.b02"]
+    assert "A bullet cited for a hard or core requirement was removed to meet a bullet limit." in report["warnings"]
+
+
+def test_max_role_bullets_counts_inserted_bank_bullets(monkeypatch):
+    from matching.tailoring_plan import BankInsertion
+
+    value = VALID.model_copy(update={
+        "insertions": [BankInsertion(bank_id="b-iam", container_id="role.example-corp", new_text=None, evidence_ids=["b-iam"], requirement="IAM", reason="Answers IAM.")],
+        "orders": [ContainerOrder(container_id="role.example-corp", unit_ids=[
+            "role.example-corp.b02", "b-iam", "role.example-corp.b01", "role.example-corp.b03", "role.example-corp.b04",
+        ])],
+        "trim_order": ["role.example-corp.b03"],
+    })
+    report, tex, _ = generate_limited(monkeypatch, limited(top="% max_role_bullets = 4\n"), value)
+    assert report["limit_trims"] == ["role.example-corp.b03"]
+    assert "Managed MFA" in tex
+    # Sample Systems (2 bullets) and the project (no limit) are untouched.
+    assert "Ran DAST scans" in tex and "Triaged vulnerability reports" in tex
+
+
+def test_a_limit_blocked_by_locked_text_is_reported_not_forced(monkeypatch):
+    source = limited(top='% keep_bullets = ["Ran threat modeling sessions"]\n', limit=1).replace(
+        'locked_text = ["First security hire at Example Corp."]',
+        'locked_text = ["First security hire at Example Corp.", "Introduced SAST and SCA"]',
+    )
+    report, tex, _ = generate_limited(monkeypatch, source, VALID)
+    assert report["limit_trims"] == ["role.example-corp.b04", "role.example-corp.b03"]
+    assert "Example Corp shows 2 bullets, over its limit of 1: the rest are kept or contain locked text." in report["warnings"]
+    assert "Introduced SAST and SCA" in tex
+
+
+def test_page_trimming_never_removes_a_kept_bullet(monkeypatch):
+    value = VALID.model_copy(update={"trim_order": ["role.example-corp.b04", "role.example-corp.b03"]})
+    source = limited(top='% keep_bullets = ["secure coding guidance"]\n')
+    report, tex, _ = generate_limited(monkeypatch, source, value, pages=[3, 1])
+    assert report["limit_trims"] == [] and report["trims"] == ["role.example-corp.b03"]
+    assert "secure coding guidance" in tex
+
+
+def test_limit_trims_apply_before_page_trims(monkeypatch):
+    value = VALID.model_copy(update={"trim_order": ["role.example-corp.b04", "role.example-corp.b03", "role.example-corp.b01"]})
+    report, tex, _ = generate_limited(monkeypatch, limited(limit=3), value, pages=[2, 1])
+    assert report["limit_trims"] == ["role.example-corp.b04"]
+    assert report["trims"] == ["role.example-corp.b03"]
