@@ -38,6 +38,9 @@ describe("discovery correctness", () => {
     ["jobgether-search", jobgetherLocation], ["arbeitnow-search", arbeitnowLocation],
     ["remoteok-search", remoteokLocation], ["himalayas-search", himalayasLocation],
   ] as const
+  // Sources with a filter that returns exactly the roles open to the profile
+  // get that scope; the rest get none and eligibility is checked centrally.
+  const expectedScope: Record<string, string | undefined> = { "himalayas-search": "Austria" }
   for (const [source, matchesLocation] of adapters) {
     test(`${source}: multi-region acquisition preserves a valid Europe result`, async () => {
       const job = { id: "eu", title: "Security Engineer", company: "Example", url: "https://example.test/jobs/eu", location: "Europe / Austria", locationRestrictions: ["Austria"], description: "Remote security engineering role", tags: [] }
@@ -46,8 +49,8 @@ describe("discovery correctness", () => {
         discoveryQueries: ["Security Engineer"], discoveryLocations: fixture.definition.allowed_regions,
         now: weekday,
         commandRunner: async (_command, args) => {
-          expect(args).not.toContain("--location")
           const index = args.indexOf("--location")
+          expect(index >= 0 ? args[index + 1] : undefined).toBe(expectedScope[source])
           const location = index >= 0 ? args[index + 1] : undefined
           const accepted = matchesLocation(job as never, location)
           expect(accepted).toBe(true)
@@ -65,19 +68,27 @@ describe("discovery correctness", () => {
     } })
   })
   test("multi-region configuration removes a builder's existing literal location filter", async () => {
+    const runner = makeCliSourceRunnerWithCommand("infosecjobs-search", () => ["search", "--location", "remote"])
+    await runner({ discoveryQueries: ["Security Engineer"], discoveryLocations: fixture.definition.allowed_regions, now: weekday, commandRunner: async (_command, args) => {
+      expect(args).toEqual(["search"])
+      return { code: 0, stdout: '{"results":[]}', stderr: "", timedOut: false }
+    } })
+  })
+  test("Jobgether gets no location filter for a multi-region profile", async () => {
     const runner = makeCliSourceRunnerWithCommand("jobgether-search", () => ["search", "--location", "remote"])
     await runner({ discoveryQueries: ["Security Engineer"], discoveryLocations: fixture.definition.allowed_regions, now: weekday, commandRunner: async (_command, args) => {
       expect(args).toEqual(["search"])
       return { code: 0, stdout: '{"results":[]}', stderr: "", timedOut: false }
     } })
   })
-  test("LinkedIn uses one required broad location and still reaches central eligibility", async () => {
+  test("LinkedIn searches the home country, and Europe for precise titles, and still reaches central eligibility", async () => {
     const runner = makeCliSourceRunnerWithCommand("linkedin-search", (query) => ["search", "--query", query, "--format", "json"])
     let calls = 0
-    const sourceRunner = (options: Parameters<typeof runner>[0]) => runner({ ...options, commandRunner: async (_command, args) => {
+    const scopes: string[] = []
+    const sourceRunner = (options: Parameters<typeof runner>[0]) => runner({ ...options, sleep: async () => {}, commandRunner: async (_command, args) => {
       calls++
       expect(args.filter((item) => item === "--location")).toHaveLength(1)
-      expect(args[args.indexOf("--location") + 1]).toBe("Europe")
+      scopes.push(args[args.indexOf("--location") + 1])
       expect(args).not.toContain("Austria,EU,EEA,EMEA,Europe,worldwide")
       return { code: 0, stdout: JSON.stringify({ results: [
         { id: "eu", source: "linkedin-search", title: "Security Engineer", company: "Europe Co", location: "Remote Europe", url: "https://example.test/eu", description: "English is required. " + "Build security programs and collaborate with engineering teams. ".repeat(15) },
@@ -89,7 +100,9 @@ describe("discovery correctness", () => {
       now: weekday,
       validator: async (jobs) => ({ all: jobs.map((job) => ({ ...job, validation: { status: "active" as const, method: "source_detail" as const, confidence: 100, checkedAt: "2026-10-07T00:00:00Z" } })), results: jobs }),
     })
-    expect(calls).toBe(buildSearchQueries(profile, "targeted").length)
+    // Targeted mode: every query is a precise title, so each runs in both scopes.
+    expect(calls).toBe(buildSearchQueries(profile, "targeted").length * 2)
+    expect(new Set(scopes)).toEqual(new Set(["Austria", "Europe"]))
     expect(result.sourceDetails[0].status).toBe("success")
     expect(result.stats.target_matches).toBe(2)
     expect(result.jobs.some((job) => job.company === "Europe Co" && classifyLocationEligibility(job, profile) === "eligible")).toBe(true)
@@ -98,13 +111,16 @@ describe("discovery correctness", () => {
   test("InfoSec 429 preserves earlier candidates and is not zero results or a fatal discovery error", async () => {
     const runner = makeCliSourceRunnerWithCommand("infosecjobs-search", (query) => ["search", "--query", query, "--format", "json"])
     let attempts = 0
-    const result = await runner({ discoveryQueries: ["Security Engineer", "Security Lead", "AppSec"], commandRunner: async () => {
+    const waits: number[] = []
+    const result = await runner({ discoveryQueries: ["Security Engineer", "Security Lead", "AppSec"], sleep: async (ms) => { waits.push(ms) }, commandRunner: async () => {
       attempts++
       return attempts === 1
         ? { code: 0, stdout: JSON.stringify({ results: [{ id: "one", source: "infosecjobs-search", title: "Security Engineer", company: "Example", location: "Remote Europe", url: "https://example.test/one" }] }), stderr: "", timedOut: false }
         : { code: 1, stdout: "", stderr: "Unable to fetch jobs: 429 Too Many Requests", timedOut: false }
     } })
-    expect(attempts).toBe(2)
+    // One backoff and retry, then the source stops and keeps what it found.
+    expect(attempts).toBe(3)
+    expect(waits).toEqual([30_000])
     expect(result.detail.status).toBe("rate_limited")
     expect(result.detail.errorCategory).toBe("rate_limited")
     expect(result.jobs).toHaveLength(1)
