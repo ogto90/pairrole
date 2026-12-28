@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from .cv_template import CVTemplate, section_plain_texts
+from .cv_template import CVTemplate, CVUnit, section_plain_texts
 
 GUARDRAILS_BEGIN = "% >>> pairrole-tailoring-guardrails v1"
 GUARDRAILS_END = "% <<< pairrole-tailoring-guardrails"
@@ -251,11 +251,11 @@ def check_guardrails_against_template(guardrails: TailoringGuardrails, template:
             )
     kept: dict[str, list[str]] = {}
     for snippet in guardrails.keep_bullets:
-        matches = _bullets_matching(template, snippet)
-        if len(matches) != 1:
-            problems.append(f"keep_bullets entry must match exactly one bullet (found {len(matches)}): {snippet[:60]}")
+        bullets = _bullets_matching(template, snippet)
+        if len(bullets) != 1:
+            problems.append(f"keep_bullets entry must match exactly one bullet (found {len(bullets)}): {snippet[:60]}")
         else:
-            kept.setdefault(matches[0].container or "", []).append(matches[0].id)
+            kept.setdefault(bullets[0].container or "", []).append(bullets[0].id)
     limits = bullet_limits(guardrails, template)
     for container_id, ids in kept.items():
         if container_id in limits and len(set(ids)) > limits[container_id]:
@@ -336,7 +336,7 @@ def kept_bullets(guardrails: TailoringGuardrails, template: CVTemplate) -> set[s
     return kept
 
 
-def _bullets_matching(template: CVTemplate, snippet: str) -> list[Any]:
+def _bullets_matching(template: CVTemplate, snippet: str) -> list[CVUnit]:
     needle = _normal(snippet)
     return [unit for unit in template.units if unit.kind == "bullet" and needle in _normal(unit.text)]
 
