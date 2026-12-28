@@ -87,6 +87,7 @@ export interface DetailAdapterContext {
   resolveHost?: (hostname: string) => Promise<string[]>
   maxBodyBytes: number
   runCommand: (command: string, args: string[], timeoutMs?: number) => Promise<CommandResult>
+  sleep: (ms: number) => Promise<void>
 }
 
 export type SourceDetailAdapter = (job: NormalizedJob, context: DetailAdapterContext) => Promise<JobDetailEnrichment>
@@ -102,6 +103,7 @@ export interface EnrichmentOptions {
   fetchImpl?: (url: string, init: RequestInit) => Promise<FetchResponse>
   resolveHost?: (hostname: string) => Promise<string[]>
   adapters?: Record<string, SourceDetailAdapter>
+  sleep?: (ms: number) => Promise<void>
 }
 
 interface FetchResponse {
@@ -130,6 +132,10 @@ const DEFAULT_MAX_BODY_BYTES = 768_000
 const DEFAULT_MAX_JOBS = 30
 const DETAIL_TIMEOUT_MS = 20_000
 const USER_AGENT = "pairrole-detail-enrichment/1.0 (+https://github.com/ogto90/pairrole)"
+// Jobgether's Cloudflare front answers a random share of detail requests (about
+// one in eight, at any pace) with a 403 "Just a moment..." challenge marked
+// cf-mitigated: challenge. The same page loads when requested again shortly after.
+export const JOBGETHER_CHALLENGE_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000]
 let nextSmartRecruitersRequestAt = 0
 
 async function paceSmartRecruitersRequest(): Promise<void> {
@@ -367,7 +373,7 @@ function emptySourceStats(): EnrichmentSourceStats {
   }
 }
 
-async function fetchText(urlRaw: string, context: DetailAdapterContext, expectedHosts: string[], redirect: RequestRedirect = "follow", beforeRequest?: () => Promise<void>): Promise<{ status: number; finalUrl: string; body: string }> {
+async function fetchText(urlRaw: string, context: DetailAdapterContext, expectedHosts: string[], redirect: RequestRedirect = "follow", beforeRequest?: () => Promise<void>): Promise<{ status: number; finalUrl: string; body: string; headers: Headers }> {
   let current = new URL(urlRaw).toString()
   for (let redirects = 0; redirects <= 5; redirects++) {
     const url = new URL(current)
@@ -386,7 +392,7 @@ async function fetchText(urlRaw: string, context: DetailAdapterContext, expected
       response.cancel?.()
       continue
     }
-    return { status: response.status, finalUrl: url.toString(), body: await readBoundedText(response, context.maxBodyBytes) }
+    return { status: response.status, finalUrl: url.toString(), body: await readBoundedText(response, context.maxBodyBytes), headers: response.headers }
   }
   throw new Error("too many redirects")
 }
@@ -494,16 +500,40 @@ export function enrichmentFromHtml(job: NormalizedJob, html: string, source: str
   }, description ?? pageText)
 }
 
+function isCloudflareChallenge(page: { status: number; headers: Headers }): boolean {
+  return page.status === 403 && page.headers.get("cf-mitigated")?.trim().toLowerCase() === "challenge"
+}
+
+function jobgetherOfferId(rawUrl: string): string | undefined {
+  try {
+    return new URL(rawUrl).pathname.match(/^\/offer\/([a-f0-9]{24})(?:[-/]|$)/i)?.[1]?.toLowerCase()
+  } catch {
+    return undefined
+  }
+}
+
 async function jobgetherAdapter(job: NormalizedJob, context: DetailAdapterContext): Promise<JobDetailEnrichment> {
   const source = sourceName(job)
   const rawUrl = preferredValidationUrl(job)
   if (!rawUrl) return terminal("failed", source, context.now, "no URL for Jobgether detail")
   try {
-    const page = await fetchText(rawUrl, context, ["jobgether.com"])
+    let page = await fetchText(rawUrl, context, ["jobgether.com"])
+    for (const delayMs of JOBGETHER_CHALLENGE_RETRY_DELAYS_MS) {
+      if (!isCloudflareChallenge(page)) break
+      await context.sleep(delayMs)
+      page = await fetchText(rawUrl, context, ["jobgether.com"])
+    }
+    if (isCloudflareChallenge(page)) {
+      return terminal("failed", source, context.now, `HTTP 403 Cloudflare challenge after ${JOBGETHER_CHALLENGE_RETRY_DELAYS_MS.length + 1} attempts`, page.status)
+    }
     if (page.status === 404 || page.status === 410) return terminal("not_found", source, context.now, `HTTP ${page.status}`, page.status)
     if (page.status === 429) return terminal("rate_limited", source, context.now, `HTTP ${page.status}`, page.status)
     if (page.status === 403 || page.status >= 500) return terminal("failed", source, context.now, `HTTP ${page.status}`, page.status)
-    return enrichmentFromHtml(job, page.body, source, context.now, page.status, page.finalUrl)
+    // Offer pages carry one JobPosting with no URL, a title stripped of suffixes
+    // such as "(m/w/d)" and identifier.value set to the offer ID, so match on that ID.
+    const offerId = jobgetherOfferId(rawUrl)
+    const identity = offerId ? { ...job, sourceJobId: offerId } : job
+    return enrichmentFromHtml(identity, page.body, source, context.now, page.status, page.finalUrl)
   } catch (error) {
     return classifyFetchError(error, source, context.now)
   }
@@ -810,6 +840,7 @@ export async function enrichJobs(jobs: NormalizedJob[], options: EnrichmentOptio
     resolveHost: options.resolveHost,
     maxBodyBytes: options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES,
     runCommand: defaultRunCommand,
+    sleep: options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
   }
 
   async function processOne(job: NormalizedJob, index: number): Promise<void> {

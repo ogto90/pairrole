@@ -9,6 +9,7 @@ import {
   enrichmentFromHtml,
   enrichmentCacheKey,
   formatEnrichmentSummary,
+  JOBGETHER_CHALLENGE_RETRY_DELAYS_MS,
   needsEnrichment,
   type JobDetailEnrichment,
   type SourceDetailAdapter,
@@ -361,6 +362,72 @@ describe("SmartRecruiters public posting detail", () => {
     expect(malformed.stats.parseFailed).toBe(1)
     const timeout = await run(posting(), async () => { throw new Error("request timeout") })
     expect(timeout.stats.timeout).toBe(1)
+  })
+})
+
+describe("Jobgether offer page detail", () => {
+  const offerId = "6b2a89d929a150d7359602d2"
+  const fullText = "Responsibilities: Build the information security management system, run risk assessments, support ISO 27001 audits, and work with engineering on vulnerability remediation. Requirements: Security governance experience, clear written English, and comfort working remotely across Europe. ".repeat(3)
+  // Shape of a live offer page: one JobPosting, no URL fields, the title without
+  // the listing's "(m/w/d)" suffix, and the offer ID only in identifier.value.
+  const page = (identifierValue: string) => `<html><head><script type="application/ld+json">${JSON.stringify({
+    "@context": "https://schema.org", "@type": "JobPosting",
+    title: "Junior Information Security Manager",
+    hiringOrganization: { "@type": "Organization", name: "Proliance" },
+    identifier: { "@type": "PropertyValue", name: "Proliance", value: identifierValue },
+    description: `<p>${fullText}</p>`,
+    jobLocation: { "@type": "Place", address: { "@type": "PostalAddress", addressCountry: "Germany" } },
+  })}</script></head><body>Jobgether</body></html>`
+  const listing = (id = offerId) => job({
+    id, title: "Junior Information Security Manager (m/w/d)", company: "Proliance", location: "Germany",
+    url: `https://jobgether.com/offer/${id}-junior-information-security-manager-m-w-d`,
+  })
+  const waits: number[] = []
+  const run = (jobs: NormalizedJob[], fetchImpl: (url: string, init: RequestInit) => Promise<Response>) => {
+    waits.length = 0
+    return enrichJobs(jobs, {
+      now, useCache: false, concurrency: 2, resolveHost: async () => ["93.184.216.34"], fetchImpl,
+      sleep: async (ms) => { waits.push(ms) },
+    })
+  }
+  const challenge = () => new Response("<title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } })
+
+  test("matches the page's posting on the offer ID when the title suffix differs", async () => {
+    const result = await run([listing()], async () => new Response(page(offerId), { status: 200 }))
+    expect(result.stats).toMatchObject({ attempted: 1, success: 1, failed: 0, fullAfterEnrichment: 1 })
+    expect(result.jobs[0].description).toContain("Build the information security management system")
+    expect(result.jobs[0]).toMatchObject({ id: offerId, title: "Junior Information Security Manager (m/w/d)" })
+  })
+
+  test("still rejects a page whose posting belongs to another offer", async () => {
+    const result = await run([listing()], async () => new Response(page("6b2a89d929a150d7359602ff"), { status: 200 }))
+    expect(result.stats).toMatchObject({ attempted: 1, success: 0, failed: 1, parseFailed: 1 })
+    expect(result.jobs[0].description).toBe("")
+  })
+
+  test("requests the page again after a Cloudflare challenge", async () => {
+    let requests = 0
+    const result = await run([listing()], async () => (++requests === 1 ? challenge() : new Response(page(offerId), { status: 200 })))
+    expect(requests).toBe(2)
+    expect(waits).toEqual([JOBGETHER_CHALLENGE_RETRY_DELAYS_MS[0]])
+    expect(result.stats).toMatchObject({ attempted: 1, success: 1, failed: 0, fullAfterEnrichment: 1 })
+  })
+
+  test("gives up after the retry delays and says it was a challenge", async () => {
+    let requests = 0
+    const result = await run([listing()], async () => { requests++; return challenge() })
+    expect(requests).toBe(JOBGETHER_CHALLENGE_RETRY_DELAYS_MS.length + 1)
+    expect(waits).toEqual(JOBGETHER_CHALLENGE_RETRY_DELAYS_MS)
+    expect(result.stats).toMatchObject({ attempted: 1, success: 0, failed: 1, httpFailed: 1 })
+    expect(result.jobs[0].metadata?.detailEnrichment).toMatchObject({ status: "failed", httpStatus: 403, reason: expect.stringContaining("Cloudflare challenge") })
+  })
+
+  test("does not retry a plain 403", async () => {
+    let requests = 0
+    const result = await run([listing()], async () => { requests++; return new Response("Forbidden", { status: 403 }) })
+    expect(requests).toBe(1)
+    expect(waits).toEqual([])
+    expect(result.stats).toMatchObject({ attempted: 1, failed: 1, httpFailed: 1 })
   })
 })
 
