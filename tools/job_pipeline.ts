@@ -24,6 +24,7 @@ import { matchCandidateToJob, type MatchResult } from "./matching_engine"
 import { evaluateFinalJobEligibility, normalizeDiscoveredJob, type FinalJobEligibility, type SearchProfileRecord } from "./generic_discovery"
 import { evaluateSourceApplicability, parseSourceCapability, type SourceSelectionDiagnostic } from "./source_capabilities"
 import { type CliArgs, parseCliArgs } from "./cli_args"
+import { countryCodeForLocation as himalayasCountryCode } from "../.agents/skills/himalayas-search/cli/src/helpers"
 
 export type PipelineSourceStatus =
   | "success"
@@ -189,9 +190,13 @@ export interface PipelineOptions {
   queryPlanPath?: string
   /** Search terms supplied by a generic SearchProfile-driven discovery run. */
   discoveryQueries?: string[]
+  /** The profile's precise terms (targeted mode); sources may search these in extra scopes. */
+  discoveryPriorityQueries?: string[]
   /** Optional generic SearchProfile context for source-level query flags. */
   discoveryLocations?: string[]
   discoveryWorkModels?: string[]
+  /** Injectable wait used for request pacing and rate-limit backoff (tests pass a no-op). */
+  sleep?: (ms: number) => Promise<void>
   writeArtifact?: boolean
 }
 
@@ -285,9 +290,91 @@ export function uniqueKey(job: NormalizedJob): string {
   return `fallback:${normalizeCompanyName(String(job.company ?? ""))}:${normalizeCompanyName(String(job.title ?? ""))}:${String(job.location ?? "")}`
 }
 
+/**
+ * Portals whose CLI downloads the same whole feed for every query and only
+ * filters it locally. Discovery fetches each feed once per run and applies
+ * every query itself, with the CLI's own rule: each query word appears in one
+ * of these fields.
+ */
+export const FEED_SOURCES: Record<string, { pages: number; matchFields: string[] }> = {
+  "remoteok-search": { pages: 1, matchFields: ["title", "company", "location", "tags"] },
+  "weworkremotely-search": { pages: 1, matchFields: ["title", "company", "location", "description", "category", "jobType", "tags"] },
+  "remotive-search": { pages: 1, matchFields: ["title", "company", "location", "description", "category", "jobType", "tags"] },
+  "arbeitnow-search": { pages: 3, matchFields: ["title", "company", "location", "description", "tags"] },
+}
+const FEED_RESULT_LIMIT = "1000"
+
+/** Boards that list only remote roles, so the board itself is evidence of remote work. */
+export const REMOTE_ONLY_SOURCES = new Set(["himalayas-search", "remoteok-search", "remotive-search", "weworkremotely-search", "jobicy-search"])
+
+/** Pause between requests to portals that answer bursts of queries with 403 or 429. */
+const SOURCE_REQUEST_SPACING_MS: Record<string, number> = {
+  "himalayas-search": 2_500,
+  "jobgether-search": 2_500,
+  "linkedin-search": 1_500,
+}
+const RATE_LIMIT_RETRY_DELAY_MS = 30_000
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+}
+
+export function feedJobMatchesQuery(job: Record<string, unknown>, query: string, fields: string[]): boolean {
+  const haystack = fields.flatMap((field) => {
+    const value = job[field]
+    if (typeof value === "string") return [value]
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+  }).join(" ").toLowerCase()
+  const parts = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return parts.length > 0 && parts.every((part) => haystack.includes(part))
+}
+
+const REGION_SCOPE = /^(?:europe|eu|eea|emea|european union)$/i
+const ANYWHERE_SCOPE = /^(?:worldwide|global|anywhere|remote)$/i
+
+/** The profile's single named country and broad European region, when it has them. */
+export function profileLocationScopes(locations: string[]): { country?: string; region?: string } {
+  const countries = [...new Set(locations.filter((value) => !REGION_SCOPE.test(value) && !ANYWHERE_SCOPE.test(value)))]
+  return {
+    ...(countries.length === 1 ? { country: countries[0] } : {}),
+    ...(locations.some((value) => REGION_SCOPE.test(value)) ? { region: "Europe" } : {}),
+  }
+}
+
+/**
+ * Location filters to search a query under, one request each. A single
+ * provider filter cannot express a profile's OR of regions, so most sources
+ * get none and eligibility is checked later; sources whose filter returns
+ * exactly the roles open to the profile's country or region get that scope.
+ */
+export function providerLocationScopes(sourceName: string, locations: string[], priority: boolean): Array<string | undefined> {
+  const { country } = profileLocationScopes(locations)
+  if (sourceName === "linkedin-search") {
+    // LinkedIn requires one location. A European scope mostly returns roles
+    // tied to one other country, so with a home country the European scope
+    // is kept for the profile's precise titles only.
+    const broad = locations.some((value) => REGION_SCOPE.test(value)) ? "Europe"
+      : locations.find((value) => !/^(?:worldwide|global|anywhere)$/i.test(value)) ?? "Remote"
+    if (!country) return [broad]
+    return priority && broad !== country ? [country, broad] : [country]
+  }
+  // Himalayas' country filter keeps worldwide roles and roles whose allowed
+  // countries include this one; an unknown name would become a text filter.
+  if (sourceName === "himalayas-search" && country && himalayasCountryCode(country)) return [country]
+  // Not Jobgether: its "europe" filter drops roles tagged "Europe, Africa" or
+  // "Europe, EMEA, United Kingdom" that its unfiltered search returns.
+  return [locations.length === 1 && !/^(?:worldwide|global|anywhere)$/i.test(locations[0]) ? locations[0] : undefined]
+}
+
 function annotateSource(job: NormalizedJob, sourceName: string): NormalizedJob {
+  const hasWorkModel = [job.remoteScope, job.workplaceType, job.remote].some((value) => typeof value === "string" && value.trim() !== "")
+  const remoteEvidence = !hasWorkModel && REMOTE_ONLY_SOURCES.has(sourceName)
   return {
     ...job,
+    ...(remoteEvidence ? {
+      remoteScope: "Remote",
+      metadata: { ...(job.metadata && typeof job.metadata === "object" ? job.metadata as Record<string, unknown> : {}), remoteEvidence: "remote_only_board" },
+    } : {}),
     portal: sourceName.startsWith("jooble-search:") ? sourceName : typeof job.portal === "string" ? job.portal : sourceName,
     source: typeof job.source === "string" ? job.source : sourceName,
     sourceType: job.sourceType === "ats" ? "ats" : "aggregator",
@@ -404,18 +491,19 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
       detail: { ...detail, jobsReturned: jobs.length, uniqueJobs: jobs.length, ...patch, runtimeMs: Date.now() - startedAt },
       jobs,
     })
-    for (const query of queries) {
-      detail.queriesAttempted = (detail.queriesAttempted ?? 0) + 1
-      for (let page = 1; page <= pages; page++) {
+    const locations = [...new Set(options.discoveryLocations?.map((value) => value.trim()).filter(Boolean) ?? [])]
+    const priorityQueries = new Set((options.discoveryPriorityQueries ?? queries).map((query) => query.trim().toLowerCase()))
+    const configuredModels = options.discoveryWorkModels ?? []
+    const remoteOnly = configuredModels.length === 1 && configuredModels[0] === "remote"
+    const sleep = options.sleep ?? defaultSleep
+    const spacingMs = SOURCE_REQUEST_SPACING_MS[sourceName] ?? 0
+    const feed = FEED_SOURCES[sourceName]
+    const fetchedAt = nowIso(options.now ?? new Date())
+    let requests = 0
+    let retriedAfterLimit = false
+
+    const buildArgs = (query: string, page: number, pageCount: number, providerLocation: string | undefined): string[] => {
       const args = build(query, limit)
-      const locations = [...new Set(options.discoveryLocations?.map((value) => value.trim()).filter(Boolean) ?? [])]
-      // A single provider filter cannot express a profile's OR of regions.
-      // LinkedIn requires one location; Europe is one broad acquisition scope
-      // for the profile's European OR-list, with eligibility checked later.
-      const linkedinScope = locations.some((value) => /^(?:europe|eu|eea|emea)$/i.test(value)) ? "Europe"
-        : locations.find((value) => !/^(?:worldwide|global|anywhere)$/i.test(value)) ?? "Remote"
-      const providerLocation = sourceName === "linkedin-search" ? linkedinScope
-        : locations.length === 1 && !/^(worldwide|global|anywhere)$/i.test(locations[0]) ? locations[0] : undefined
       if (locations.length && !providerLocation && args.includes("--location")) {
         args.splice(args.indexOf("--location"), 2)
       } else if (providerLocation && args.includes("--location")) {
@@ -424,51 +512,102 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
       } else if (providerLocation && !["remotive-search", "weworkremotely-search", "jobnet-search"].includes(sourceName)) {
         args.push("--location", providerLocation)
       }
-      const configuredModels = options.discoveryWorkModels ?? []
-      const remoteOnly = configuredModels.length === 1 && configuredModels[0] === "remote"
       if (remoteOnly && ["linkedin-search", "freehire-search"].includes(sourceName)) {
         args.push("--remote", "remote")
       }
-      detail.pagesAttempted = (detail.pagesAttempted ?? 0) + 1
       if (weekly && !paid && args.includes("--jobage")) args[args.indexOf("--jobage") + 1] = "30"
-      if (pages > 1) args.push("--page", String(page))
-      const result = await (options.commandRunner ?? runCommand)(bunExecutable(), args)
-      if (result.timedOut) {
-        errors.push("source command timed out"); break
+      if (pageCount > 1) args.push("--page", String(page))
+      if (feed) {
+        // One unfiltered fetch serves every query; matching happens below.
+        if (args.includes("--query")) args.splice(args.indexOf("--query"), 2)
+        if (args.includes("--limit")) args[args.indexOf("--limit") + 1] = FEED_RESULT_LIMIT
+        else args.push("--limit", FEED_RESULT_LIMIT)
       }
-      if (result.code !== 0) {
-        const message = result.stderr || result.stdout || `exit code ${result.code}`
-        const category = classifyError(message, result.code)
-        if (["authorization_failed", "rate_limited", "blocked"].includes(category) || /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) return finish({ status: category, errorCategory: category, error: message.trim() })
-        errors.push(message.trim()); break
+      return args
+    }
+
+    type RequestOutcome = { jobs: NormalizedJob[] } | { stop: SourceRunResult } | { failed: true }
+    const request = async (args: string[]): Promise<RequestOutcome> => {
+      for (;;) {
+        if (requests > 0 && spacingMs) await sleep(spacingMs)
+        requests += 1
+        detail.pagesAttempted = (detail.pagesAttempted ?? 0) + 1
+        const result = await (options.commandRunner ?? runCommand)(bunExecutable(), args)
+        if (result.timedOut) {
+          errors.push("source command timed out")
+          return { failed: true }
+        }
+        if (result.code !== 0) {
+          const message = result.stderr || result.stdout || `exit code ${result.code}`
+          const category = classifyError(message, result.code)
+          // A burst limit often clears within seconds; wait once per run, then
+          // keep what was found if the source still refuses.
+          if ((category === "rate_limited" || category === "blocked") && !retriedAfterLimit) {
+            retriedAfterLimit = true
+            await sleep(RATE_LIMIT_RETRY_DELAY_MS)
+            continue
+          }
+          if (["authorization_failed", "rate_limited", "blocked"].includes(category) || /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) {
+            return { stop: finish({ status: category, errorCategory: category, error: message.trim() }) }
+          }
+          errors.push(message.trim())
+          return { failed: true }
+        }
+        try {
+          return { jobs: parseJobs(JSON.parse(result.stdout)).map((item) => annotateSource(item, sourceName)) }
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : String(error))
+          return { failed: true }
+        }
       }
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(result.stdout)
-      } catch (error) {
-        errors.push(error instanceof Error ? error.message : String(error)); break
+    }
+
+    const record = (job: NormalizedJob, query: string, page: number, locationScope: string | undefined): void => {
+      const key = uniqueKey(job)
+      const existing = byKey.get(key)
+      const existingMetadata = existing?.metadata && typeof existing.metadata === "object"
+        ? existing.metadata as Record<string, unknown>
+        : {}
+      const existingQueries = Array.isArray(existingMetadata.acquisitionQueries)
+        ? existingMetadata.acquisitionQueries.filter((value): value is string => typeof value === "string")
+        : []
+      const acquisitionQueries = [...new Set([...existingQueries, query])]
+      byKey.set(key, {
+        ...job,
+        metadata: {
+          ...existingMetadata,
+          ...job.metadata,
+          acquisition: { source: sourceName, query, page, fetchedAt, ...(locationScope ? { locationScope } : {}) },
+          acquisitionQueries,
+        },
+      })
+    }
+
+    if (feed) {
+      detail.queriesAttempted = queries.length
+      const scope = providerLocationScopes(sourceName, locations, true)[0]
+      for (let page = 1; page <= feed.pages; page++) {
+        const outcome = await request(buildArgs(queries[0], page, feed.pages, scope))
+        if ("stop" in outcome) return outcome.stop
+        if ("failed" in outcome) break
+        for (const job of outcome.jobs) {
+          for (const query of queries) {
+            if (feedJobMatchesQuery(job as Record<string, unknown>, query, feed.matchFields)) record(job, query, page, scope)
+          }
+        }
+        if (!outcome.jobs.length) break
       }
-      const pageJobs = parseJobs(parsed)
-      for (const job of pageJobs.map((item) => annotateSource(item, sourceName))) {
-        const key = uniqueKey(job)
-        const existing = byKey.get(key)
-        const existingMetadata = existing?.metadata && typeof existing.metadata === "object"
-          ? existing.metadata as Record<string, unknown>
-          : {}
-        const existingQueries = Array.isArray(existingMetadata.acquisitionQueries)
-          ? existingMetadata.acquisitionQueries.filter((value): value is string => typeof value === "string")
-          : []
-        const acquisitionQueries = [...new Set([...existingQueries, query])]
-        byKey.set(key, {
-          ...job,
-          metadata: {
-            ...existingMetadata,
-            ...job.metadata,
-            acquisition: { source: sourceName, query, page, fetchedAt: nowIso(options.now ?? new Date()) },
-            acquisitionQueries,
-          },
-        })
-      }
+    } else {
+      for (const query of queries) {
+        detail.queriesAttempted = (detail.queriesAttempted ?? 0) + 1
+        for (const scope of providerLocationScopes(sourceName, locations, priorityQueries.has(query.toLowerCase()))) {
+          for (let page = 1; page <= pages; page++) {
+            const outcome = await request(buildArgs(query, page, pages, scope))
+            if ("stop" in outcome) return outcome.stop
+            if ("failed" in outcome) break
+            for (const job of outcome.jobs) record(job, query, page, scope)
+          }
+        }
       }
     }
     const jobs = [...byKey.values()]
