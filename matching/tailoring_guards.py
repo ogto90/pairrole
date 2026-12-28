@@ -22,7 +22,7 @@ from .cv_template import (
     section_plain_texts,
 )
 from .holistic_matcher import CandidateProjection
-from .tailoring_guardrails import TailoringGuardrails, bank_container
+from .tailoring_guardrails import TailoringGuardrails, bank_container, kept_bullets
 from .tailoring_plan import TailoringPlan
 
 EVIDENCE_MARKER = re.compile(
@@ -158,6 +158,7 @@ def check_integrity(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
     alt_headlines = {item.id for item in guardrails.alt_headline}
     alt_summaries = {item.id for item in guardrails.alt_summary}
     editable_lines = set(guardrails.editable_headline_lines)
+    kept = kept_bullets(guardrails, template)
 
     if plan.alt_headline_id is not None and plan.alt_headline_id not in alt_headlines:
         add(None, "alt_headline_id is not an approved alternative headline")
@@ -199,6 +200,8 @@ def check_integrity(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
         elif edit.new_text:
             add(unit.id, "remove must not carry new_text")
         else:
+            if unit.id in kept:
+                add(unit.id, "bullet is marked keep and cannot be removed")
             removed.add(unit.id)
         for evidence_id in edit.evidence_ids:
             if evidence_id not in known_evidence:
@@ -720,7 +723,9 @@ def _row_entries(ctx: GuardContext, row_id: str) -> tuple[str, ...]:
     return next((row.entries for row in ctx.template.skills.rows if row.id == row_id), ())
 
 
-def plan_warnings(plan: TailoringPlan, ctx: GuardContext, *, trims: tuple[str, ...] = ()) -> list[str]:
+def plan_warnings(
+    plan: TailoringPlan, ctx: GuardContext, *, trims: tuple[str, ...] = (), limit_trims: tuple[str, ...] = (),
+) -> list[str]:
     warnings = []
     stats = plan_stats(plan, ctx)
     if stats.ratio > 0.40:
@@ -728,6 +733,13 @@ def plan_warnings(plan: TailoringPlan, ctx: GuardContext, *, trims: tuple[str, .
     gaps = [entry for entry in plan.coverage if entry.priority in {"hard", "core"} and entry.status == "gap"]
     if gaps:
         warnings.append(f"{len(gaps)} hard or core requirement{'s' if len(gaps) != 1 else ''} not supported by the evidence (gap).")
+    if limit_trims:
+        warnings.append(
+            f"{len(limit_trims)} bullet{'s' if len(limit_trims) != 1 else ''} removed to meet the bullet limits."
+        )
+    protected = {unit_id for entry in plan.coverage if entry.priority in {"hard", "core"} for unit_id in entry.unit_ids}
+    if protected & set(limit_trims):
+        warnings.append("A bullet cited for a hard or core requirement was removed to meet a bullet limit.")
     if trims:
         warnings.append(f"{len(trims)} unit{'s' if len(trims) != 1 else ''} trimmed to fit the page limit.")
     return warnings

@@ -329,3 +329,20 @@ def test_warnings_and_stats():
     warnings = plan_warnings(value, CTX, trims=("skills.r03.e03",))
     assert any("gap" in warning for warning in warnings)
     assert any("trimmed" in warning for warning in warnings)
+
+
+def test_integrity_rejects_removing_a_kept_bullet_but_allows_moving_or_rewriting_it():
+    raw = RAW.replace("% page_limit = 1\n", '% page_limit = 1\n% keep_bullets = ["Ran threat modeling sessions"]\n', 1)
+    guardrails = parse_guardrails(raw)
+    ctx = GuardContext.build(TEMPLATE, guardrails, job_description=JD)
+    violations = check_plan(plan(edits=[remove("role.example-corp.b02")]), ctx)
+    assert [(item.rule, item.unit_id, item.message) for item in violations] == [
+        ("G1", "role.example-corp.b02", "bullet is marked keep and cannot be removed"),
+    ]
+    moved = plan(
+        edits=[rewrite("role.example-corp.b02", "Ran threat modeling sessions with product engineers for new payment features.")],
+        orders=[ContainerOrder(container_id="role.example-corp", unit_ids=[
+            "role.example-corp.b02", "role.example-corp.b01", "role.example-corp.b03", "role.example-corp.b04",
+        ])],
+    )
+    assert check_plan(moved, ctx) == []

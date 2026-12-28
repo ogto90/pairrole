@@ -18,7 +18,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from .cv_template import TEMPLATE_CONTRACT_VERSION, CVTemplate
-from .tailoring_guardrails import TailoringGuardrails
+from .tailoring_guardrails import TailoringGuardrails, bullet_limits, kept_bullets
 from .tailoring_guards import GuardContext, Violation, check_plan, check_rendered, plan_stats, plan_warnings
 from .tailoring_plan import TAILORING_PLAN_PROMPT, TailoringPlan, render_user_message
 from .tailoring_render import RENDERER_VERSION, render_plan, resolve_plan
@@ -109,16 +109,64 @@ def base_page_count(template: CVTemplate, compiler: Compiler) -> int:
     return page_count(diagnostics)
 
 
+def _protected(plan: TailoringPlan) -> set[str]:
+    """Units the plan cites for hard or core requirements."""
+
+    return {unit_id for entry in plan.coverage if entry.priority in {"hard", "core"} for unit_id in entry.unit_ids}
+
+
+def enforce_bullet_limits(plan: TailoringPlan, ctx: GuardContext) -> tuple[list[str], list[str]]:
+    """Remove bullets over each container's limit; return (removed ids, unmet-limit notes).
+
+    Candidates come from the plan's trim_order first, then from the bottom of
+    the container's final order (the model puts the strongest evidence first).
+    Kept bullets and bullets whose removal breaks a rendered check (locked text)
+    are never removed; bullets cited for hard or core requirements go last.
+    """
+
+    limits = bullet_limits(ctx.guardrails, ctx.template)
+    kept = kept_bullets(ctx.guardrails, ctx.template)
+    protected = _protected(plan)
+    trims: list[str] = []
+    unmet: list[str] = []
+    for container in ctx.template.containers:
+        limit = limits.get(container.id)
+        if limit is None:
+            continue
+        while True:
+            resolved = resolve_plan(plan, ctx.template, ctx.guardrails, trims=tuple(trims))
+            final = [unit_id for unit_id, _ in resolved.bullets[container.id]]
+            if len(final) <= limit:
+                break
+            ranked = [unit_id for unit_id in plan.trim_order if unit_id in final]
+            ranked += [unit_id for unit_id in reversed(final) if unit_id not in ranked]
+            ranked = [unit_id for unit_id in ranked if unit_id not in kept]
+            ranked = [unit_id for unit_id in ranked if unit_id not in protected] + [
+                unit_id for unit_id in ranked if unit_id in protected
+            ]
+            choice = next((
+                unit_id for unit_id in ranked
+                if not check_rendered(render_plan(plan, ctx.template, ctx.guardrails, trims=(*trims, unit_id)), plan, ctx)
+            ), None)
+            if choice is None:
+                unmet.append(
+                    f"{container.name} shows {len(final)} bullets, over its limit of {limit}: "
+                    "the rest are kept or contain locked text."
+                )
+                break
+            trims.append(choice)
+    return trims, unmet
+
+
 def _next_trim(plan: TailoringPlan, ctx: GuardContext, trims: list[str]) -> str | None:
-    protected = {
-        unit_id for entry in plan.coverage if entry.priority in {"hard", "core"} for unit_id in entry.unit_ids
-    }
+    protected = _protected(plan)
+    kept = kept_bullets(ctx.guardrails, ctx.template)
     removed = {edit.unit_id for edit in plan.edits if edit.action == "remove"}
     inserted = {insertion.bank_id for insertion in plan.insertions}
     entry_ids = ctx.template.skill_entry_ids()
     candidates: list[str] = []
     for unit_id in plan.trim_order:
-        if unit_id in trims or unit_id in removed:
+        if unit_id in trims or unit_id in removed or unit_id in kept:
             continue
         unit = ctx.template.unit(unit_id)
         if unit is not None and (unit.locked or unit.kind != "bullet"):
@@ -140,16 +188,20 @@ def _next_trim(plan: TailoringPlan, ctx: GuardContext, trims: list[str]) -> str 
 
 
 def fit_to_pages(
-    plan: TailoringPlan, ctx: GuardContext, *, page_limit: int, compiler: Compiler,
+    plan: TailoringPlan, ctx: GuardContext, *, page_limit: int, compiler: Compiler, fixed_trims: tuple[str, ...] = (),
 ) -> tuple[str, bytes, int, list[str], int]:
-    """Compile, trimming in the plan's trim_order until the page limit is met."""
+    """Compile, trimming in the plan's trim_order until the page limit is met.
+
+    ``fixed_trims`` (bullet-limit removals) are always applied; the returned
+    trims are only the ones made for the page limit.
+    """
 
     from .tailored_cv import TailoredCVError
 
     trims: list[str] = []
     compiles = 0
     while True:
-        rendered = render_plan(plan, ctx.template, ctx.guardrails, trims=tuple(trims))
+        rendered = render_plan(plan, ctx.template, ctx.guardrails, trims=(*fixed_trims, *trims))
         violations = check_rendered(rendered, plan, ctx)
         if violations:
             raise TailoredCVError("Trimming the tailored CV would break the candidate's rules.")
@@ -159,7 +211,7 @@ def fit_to_pages(
         pages = page_count(diagnostics)
         if pages <= page_limit:
             return rendered, pdf, pages, trims, compiles
-        candidate = _next_trim(plan, ctx, trims) if compiles < MAX_COMPILES else None
+        candidate = _next_trim(plan, ctx, [*fixed_trims, *trims]) if compiles < MAX_COMPILES else None
         if candidate is None:
             raise TailoredCVError(
                 f"The tailored CV is {pages} pages and could not be trimmed to the {page_limit}-page limit."
@@ -232,8 +284,11 @@ def run_tailoring(
         )
 
     plan = plans[-1]
+    limit_trims, unmet_limits = enforce_bullet_limits(plan, ctx)
     try:
-        source, pdf, pages, trims, compiles = fit_to_pages(plan, ctx, page_limit=page_limit, compiler=compiler)
+        source, pdf, pages, trims, compiles = fit_to_pages(
+            plan, ctx, page_limit=page_limit, compiler=compiler, fixed_trims=tuple(limit_trims),
+        )
     except TailoredCVError as exc:
         location = write_diagnostics({"plan.json": plan.model_dump(mode="json"), "error.json": {"error": str(exc).split("\n")[0]}})
         detail = f"\nOffline debugging files: {location}" if location and "Offline debugging files" not in str(exc) else ""
@@ -249,7 +304,8 @@ def run_tailoring(
         "attempts": len(plans),
         "rejected_violations": [item.model_dump() for item in (rejected[0] if rejected else [])],
         "violations": [],
-        "warnings": plan_warnings(plan, ctx, trims=tuple(trims)),
+        "warnings": plan_warnings(plan, ctx, trims=tuple(trims), limit_trims=tuple(limit_trims)) + unmet_limits,
+        "limit_trims": limit_trims,
         "trims": trims,
         "page_count": pages,
         "page_limit": page_limit,

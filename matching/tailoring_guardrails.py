@@ -70,6 +70,11 @@ class BankItem(_Strict):
     text: str = Field(min_length=1, max_length=600)
 
 
+class BulletLimit(_Strict):
+    role: str = Field(min_length=1)
+    max_bullets: int = Field(ge=1, le=20)
+
+
 class AltHeadline(_Strict):
     id: str
     use_when: str = Field(min_length=1, max_length=300)
@@ -92,6 +97,12 @@ class TailoringGuardrails(_Strict):
     do_not_claim: list[DoNotClaim] = Field(default_factory=list)
     fact: list[Fact] = Field(default_factory=list)
     bank: list[BankItem] = Field(default_factory=list)
+    # Bullet limits: max_role_bullets applies to every role; bullet_limit
+    # entries override it for one role or project. keep_bullets are text
+    # snippets naming bullets that are never removed.
+    max_role_bullets: int | None = Field(default=None, ge=1, le=20)
+    bullet_limit: list[BulletLimit] = Field(default_factory=list)
+    keep_bullets: list[str] = Field(default_factory=list)
     alt_headline: list[AltHeadline] = Field(default_factory=list)
     alt_summary: list[AltSummary] = Field(default_factory=list)
 
@@ -107,6 +118,22 @@ class TailoringGuardrails(_Strict):
     def _non_empty_locked(cls, value: list[str]) -> list[str]:
         if any(not item.strip() for item in value):
             raise ValueError("locked_text entries must not be empty")
+        return value
+
+    @field_validator("keep_bullets")
+    @classmethod
+    def _non_empty_keep(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() for item in value):
+            raise ValueError("keep_bullets entries must not be empty")
+        return value
+
+    @field_validator("bullet_limit")
+    @classmethod
+    def _one_limit_per_role(cls, value: list[BulletLimit]) -> list[BulletLimit]:
+        roles = [item.role for item in value]
+        duplicates = sorted({role for role in roles if roles.count(role) > 1})
+        if duplicates:
+            raise ValueError("more than one bullet_limit for: " + ", ".join(duplicates))
         return value
 
     @model_validator(mode="after")
@@ -134,10 +161,10 @@ class TailoringGuardrails(_Strict):
     def sha256(self) -> str:
         return hashlib.sha256(self.canonical_json().encode("utf-8")).hexdigest()
 
-    def model_view(self, *, page_limit: int) -> dict[str, Any]:
+    def model_view(self, *, page_limit: int, bullet_limits: dict[str, int] | None = None) -> dict[str, Any]:
         """What the model sees: rules without the regexes, which are for code only."""
 
-        return {
+        view: dict[str, Any] = {
             "spelling": self.spelling,
             "page_limit": page_limit,
             "editable_headline_lines": self.editable_headline_lines,
@@ -146,6 +173,9 @@ class TailoringGuardrails(_Strict):
             "alt_headline": [item.model_dump(mode="json") for item in self.alt_headline],
             "alt_summary": [item.model_dump(mode="json") for item in self.alt_summary],
         }
+        if bullet_limits:
+            view["bullet_limits"] = dict(bullet_limits)
+        return view
 
 
 def extract_guardrails_block(source: str) -> str | None:
@@ -212,6 +242,26 @@ def check_guardrails_against_template(guardrails: TailoringGuardrails, template:
                 f"bank item {item.id}: role must match exactly one role employer or project name "
                 f"(found {len(matches)})"
             )
+    for limit in guardrails.bullet_limit:
+        matches = names.get(limit.role, [])
+        if len(matches) != 1:
+            problems.append(
+                f"bullet_limit {limit.role}: role must match exactly one role employer or project name "
+                f"(found {len(matches)})"
+            )
+    kept: dict[str, list[str]] = {}
+    for snippet in guardrails.keep_bullets:
+        matches = _bullets_matching(template, snippet)
+        if len(matches) != 1:
+            problems.append(f"keep_bullets entry must match exactly one bullet (found {len(matches)}): {snippet[:60]}")
+        else:
+            kept.setdefault(matches[0].container or "", []).append(matches[0].id)
+    limits = bullet_limits(guardrails, template)
+    for container_id, ids in kept.items():
+        if container_id in limits and len(set(ids)) > limits[container_id]:
+            problems.append(
+                f"keep_bullets keeps {len(set(ids))} bullets in {container_id}, more than its limit of {limits[container_id]}"
+            )
     headline_count = len(template.headlines)
     for line in guardrails.editable_headline_lines:
         if line > headline_count:
@@ -257,6 +307,38 @@ def bank_container(guardrails: TailoringGuardrails, template: CVTemplate) -> dic
 
     by_name = {container.name: container.id for container in template.containers}
     return {item.id: by_name[item.role] for item in guardrails.bank if item.role in by_name}
+
+
+def bullet_limits(guardrails: TailoringGuardrails, template: CVTemplate) -> dict[str, int]:
+    """Map container ids to the most bullets they may show (after validation)."""
+
+    limits: dict[str, int] = {}
+    if guardrails.max_role_bullets is not None:
+        limits = {container.id: guardrails.max_role_bullets for container in template.containers if container.kind == "role"}
+    by_name: dict[str, list[str]] = {}
+    for container in template.containers:
+        by_name.setdefault(container.name, []).append(container.id)
+    for limit in guardrails.bullet_limit:
+        matches = by_name.get(limit.role, [])
+        if len(matches) == 1:
+            limits[matches[0]] = limit.max_bullets
+    return limits
+
+
+def kept_bullets(guardrails: TailoringGuardrails, template: CVTemplate) -> set[str]:
+    """Unit ids of bullets the owner marked as never removed (after validation)."""
+
+    kept: set[str] = set()
+    for snippet in guardrails.keep_bullets:
+        matches = _bullets_matching(template, snippet)
+        if len(matches) == 1:
+            kept.add(matches[0].id)
+    return kept
+
+
+def _bullets_matching(template: CVTemplate, snippet: str) -> list[Any]:
+    needle = _normal(snippet)
+    return [unit for unit in template.units if unit.kind == "bullet" and needle in _normal(unit.text)]
 
 
 def _spaces(value: str) -> str:

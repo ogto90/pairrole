@@ -203,3 +203,21 @@ def test_diff_view_shows_role_reading_changes_coverage_and_checks(monkeypatch):
     assert len(app.dataframe) == 1
     # Comments in the stored base never surface in the comparison.
     assert "pairrole-tailoring-guardrails" not in markdown and "private note" not in markdown
+
+
+def test_bullet_limit_removals_appear_as_changes_and_checks():
+    source = TEMPLATE_CV.replace(
+        "% <<< pairrole-tailoring-guardrails",
+        '%\n% [[bullet_limit]]\n% role = "Example Corp"\n% max_bullets = 3\n% <<< pairrole-tailoring-guardrails',
+    )
+    report = {"limit_trims": ["role.example-corp.b04", "b-iam"], "trims": []}
+    changes = describe_plan(source, PLAN.model_dump(mode="json"), report)
+    removals = [change for change in changes if change.kind == "remove" and change.requirement.startswith("Bullet limit")]
+    assert [(change.unit, change.requirement) for change in removals] == [
+        ("Example Corp · bullet 4", "Bullet limit (3)"),
+        ("Example Corp · from bullet bank", "Bullet limit (3)"),
+    ]
+    assert removals[0].before.startswith("Wrote internal secure coding guidance") and removals[0].after == ""
+    assert removals[1].before.startswith("Managed MFA")
+    assert "Removed for bullet limits: role.example-corp.b04, b-iam." in check_lines(report)
+    assert not any(change.requirement.startswith("Bullet limit") for change in describe_plan(source, PLAN.model_dump(mode="json")))
