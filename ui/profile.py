@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 import streamlit as st
 
@@ -21,6 +22,7 @@ from .page_loading import store_page_data
 from .profile_data import (
     EMPLOYMENT_TYPES,
     SENIORITY,
+    base_cv_source_filename,
     confirm_tailoring_guardrails,
     load_profile_context,
     parse_line_values,
@@ -359,6 +361,16 @@ def render_profile(client: SupabaseRestClient, *, user_id: str, page_key: tuple 
                     st.error(f"The current CV PDF could not be prepared: {exc}")
                 else:
                     st.rerun(scope="fragment")
+            # A callable defers the Storage read until the click, so rendering
+            # the page does not download the source on every rerun.
+            st.download_button(
+                "Download LaTeX source (.tex)",
+                data=partial(client.download_storage_object, cv["storage_bucket"], cv["file_path"]),
+                file_name=base_cv_source_filename(cv),
+                mime="application/x-tex",
+                key=f"profile_base_tex_{cv['id']}",
+                on_click="ignore",
+            )
             # on_change="rerun" makes .open report the real state, so the source
             # is downloaded only once the expander is opened.
             with st.expander("View source", on_change="rerun") as source_expander:

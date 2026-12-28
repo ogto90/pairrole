@@ -7,6 +7,7 @@ import ui.profile as profile_ui
 from matching.candidate_profile import representative_profile
 from matching.candidate_profile_persistence import PersistenceError
 from ui.profile_data import (
+    base_cv_source_filename,
     save_and_parse_base_cv,
     save_job_preferences,
     validate_latex_upload,
@@ -122,6 +123,14 @@ class FakeProfileClient:
         if len(rows) != 1:
             raise PersistenceError("active CV count mismatch")
         return type("CV", (), {"id": rows[0]["id"]})()
+
+
+def test_base_cv_source_filename_is_safe_and_keeps_tex_extension():
+    assert base_cv_source_filename({"label": "resume.tex", "file_path": "u/base/abc-resume.tex"}) == "resume.tex"
+    assert base_cv_source_filename({"label": "My CV 2026", "file_path": "u/base/x.tex"}) == "My_CV_2026.tex"
+    assert base_cv_source_filename({"label": "../../etc/passwd"}) == "passwd.tex"
+    assert base_cv_source_filename({"label": None, "file_path": "base/main_example.tex"}) == "main_example.tex"
+    assert base_cv_source_filename({"label": "...", "file_path": ""}) == "base_cv.tex"
 
 
 def test_valid_tex_requires_real_document_structure():
