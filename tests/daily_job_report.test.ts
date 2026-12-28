@@ -209,7 +209,7 @@ describe("daily workflow reliability", () => {
     })
     expect(result.topJobs).toHaveLength(0)
     expect(received.searchProfile.user_id).toBe("test-user")
-    expect(received.discoveryQueries).toEqual(["Application Security Engineer", "Application Cybersecurity Engineer", "Cybersecurity"])
+    expect(received.discoveryQueries).toEqual(["Application Security Engineer", "Cybersecurity"])
   })
 
   test("failed acquisition preserves the shortlist and does not build a no-matches report", async () => {
