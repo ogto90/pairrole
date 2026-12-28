@@ -242,7 +242,8 @@ async function main(): Promise<number> {
 }
 
 main()
-  .then((code) => process.exit(code))
+  // Let piped stdout drain: an immediate process.exit() can cut JSON output at 64 KiB.
+  .then((code) => { process.exitCode = code; setTimeout(() => process.exit(code), 5000).unref() })
   .catch((e) => {
     process.stderr.write(
       JSON.stringify({
