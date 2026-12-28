@@ -90,3 +90,13 @@ assert fnmatch.fnmatch('a_b_c_d_e.csv', '*_*_*_*_*.csv')
 assert glob.globmatch('uploads/a_b_c_d_e.csv', 'uploads/*_*_*_*_*.csv')
 """], check=True, timeout=5)
     print('#8: multi-star matching rejects adversarial names within five seconds')
+    # CVE-2026-141598: several ** with text between them backtracked polynomially;
+    # this 3.6 KB path takes about 15 s on wcmatch 11.2 and under 1 ms on 13.0.2.
+    subprocess.run([sys.executable, '-c', """
+from wcmatch import glob
+pattern = '**/src/**/test/**/*.py'
+assert not glob.globmatch('src/' * 400 + 'test/' * 400 + 'a.txt', pattern, flags=glob.GLOBSTAR)
+assert glob.globmatch('src/test/a.py', pattern, flags=glob.GLOBSTAR)
+assert glob.globmatch('app/src/lib/test/unit/a.py', pattern, flags=glob.GLOBSTAR)
+"""], check=True, timeout=5)
+    print('CVE-2026-141598: multi-globstar matching rejects adversarial paths within five seconds')
