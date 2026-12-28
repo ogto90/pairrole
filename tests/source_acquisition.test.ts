@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { buildSearchQueries } from "../tools/generic_discovery"
 import { feedJobMatchesQuery, makeCliSourceRunnerWithCommand, profileLocationScopes, providerLocationScopes } from "../tools/job_pipeline"
+import type { NormalizedJob } from "../tools/job_availability_validator"
 
 const weekday = new Date("2026-10-13T12:00:00.000Z")
 const regions = ["Austria", "EU", "EEA", "EMEA", "Europe", "worldwide"]
@@ -179,5 +180,73 @@ describe("query list", () => {
   test("keep the Cybersecurity catch-all for any security profile, and none for others", () => {
     expect(buildSearchQueries(profile({ target_titles: ["Application Security Engineer"] }), "broad")).toEqual(["Application Security Engineer", "Cybersecurity"])
     expect(buildSearchQueries(profile({ target_titles: ["Accountant"] }), "broad")).toEqual(["Accountant"])
+  })
+})
+
+describe("LinkedIn home-country scope keeps only remote postings", () => {
+  const profile = { id: 1, user_id: "u", name: "p", is_active: true, min_fit_score: 60, definition: { target_titles: ["Security Engineer"], work_models: ["remote"], allowed_regions: regions } }
+  const postings: Record<string, string | undefined> = {
+    remote: "We are hiring a security engineer. This is a fully remote role; work remotely from anywhere in Austria.",
+    hybrid: "Security engineer for our Vienna team. This is a hybrid role with three days in the office.",
+    onsite: "Security engineer. This is an on-site role in Linz.",
+    silent: "Join our security team in Vienna and protect our platform.",
+    unfetched: undefined,
+  }
+  const austria = Object.keys(postings).map((id) => listing(id, "Security Engineer", { location: "Vienna, Austria" }))
+  const runLinkedIn = async (commandRunner: (command: string, args: string[]) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>, queries = ["Security Engineer"]) => {
+    const fetched: string[] = []
+    const runner = makeCliSourceRunnerWithCommand("linkedin-search", (query) => ["search", "--query", query, "--format", "json"])
+    const result = await runner({
+      discoveryQueries: queries,
+      discoveryPriorityQueries: queries,
+      discoveryLocations: regions,
+      searchProfile: profile,
+      now: weekday,
+      sleep: async () => {},
+      commandRunner,
+      detailFetcher: async (jobs: NormalizedJob[]) => {
+        fetched.push(...jobs.map((job) => String(job.id)))
+        return { jobs: jobs.map((job) => ({ ...job, description: postings[String(job.id)] })) }
+      },
+    })
+    return { result, fetched }
+  }
+  const byScope = (austriaJobs: unknown[], europeJobs: unknown[]) => async (_command: string, args: string[]) =>
+    ok(args[args.indexOf("--location") + 1] === "Austria" ? austriaJobs : europeJobs)
+
+  test("keep remote postings, drop hybrid, on-site, silent and unfetched ones", async () => {
+    const sales = listing("sales", "Sales Manager", { location: "Vienna, Austria" })
+    const { result, fetched } = await runLinkedIn(byScope([...austria, sales], [listing("eu", "Security Engineer", { location: "Lisbon, Portugal" })]))
+    expect(result.jobs.map((job) => job.id).sort()).toEqual(["eu", "remote"])
+    expect(fetched).not.toContain("sales")
+    const remote = result.jobs.find((job) => job.id === "remote")!
+    expect((remote.metadata as Record<string, unknown>).remoteEvidence).toBe("posting_text")
+    expect(remote.description).toContain("fully remote")
+    expect(result.detail.remoteCheck).toEqual({ candidates: 6, unrelatedRole: 1, checked: 4, remote: 1, hybrid: 1, onsite: 1, noRemoteStatement: 1, postingUnavailable: 1 })
+  })
+
+  test("a listing also found through the European scope is kept without a check", async () => {
+    const shared = listing("shared", "Security Engineer", { location: "Vienna, Austria" })
+    const { result, fetched } = await runLinkedIn(byScope([shared], [shared]))
+    expect(result.jobs.map((job) => job.id)).toEqual(["shared"])
+    expect(fetched).toEqual([])
+    expect(result.detail.remoteCheck?.candidates).toBe(0)
+  })
+
+  test("the check still applies when LinkedIn stops answering mid-run", async () => {
+    let calls = 0
+    const { result } = await runLinkedIn(async () => {
+      calls++
+      return calls === 1 ? ok(austria) : { code: 1, stdout: "", stderr: "401 Unauthorized", timedOut: false }
+    })
+    expect(result.detail.status).toBe("authorization_failed")
+    expect(result.jobs.map((job) => job.id)).toEqual(["remote"])
+  })
+
+  test("no home country means no check", async () => {
+    const runner = makeCliSourceRunnerWithCommand("linkedin-search", (query) => ["search", "--query", query, "--format", "json"])
+    const result = await runner({ discoveryQueries: ["Security Engineer"], discoveryLocations: ["Europe"], searchProfile: profile, now: weekday, sleep: async () => {}, commandRunner: async () => ok(austria) })
+    expect(result.jobs).toHaveLength(austria.length)
+    expect(result.detail.remoteCheck).toBeUndefined()
   })
 })

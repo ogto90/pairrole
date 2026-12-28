@@ -25,6 +25,8 @@ import { evaluateFinalJobEligibility, normalizeDiscoveredJob, type FinalJobEligi
 import { evaluateSourceApplicability, parseSourceCapability, type SourceSelectionDiagnostic } from "./source_capabilities"
 import { type CliArgs, parseCliArgs } from "./cli_args"
 import { countryCodeForLocation as himalayasCountryCode } from "../.agents/skills/himalayas-search/cli/src/helpers"
+import { classifyTargetRole } from "./discovery_eligibility"
+import { classifyWorkModel, type WorkModel } from "./work_model"
 
 export type PipelineSourceStatus =
   | "success"
@@ -56,6 +58,19 @@ export interface SourceRunDetail {
   uniqueJobs: number
   duplicateJobs: number
   finalActionableJobs: number
+  remoteCheck?: RemoteCheckStats
+}
+
+/** Outcome of checking the postings of LinkedIn listings found only through the home-country scope. */
+export interface RemoteCheckStats {
+  candidates: number
+  unrelatedRole: number
+  checked: number
+  remote: number
+  hybrid: number
+  onsite: number
+  noRemoteStatement: number
+  postingUnavailable: number
 }
 
 export interface SourceRunResult {
@@ -195,6 +210,8 @@ export interface PipelineOptions {
   /** Optional generic SearchProfile context for source-level query flags. */
   discoveryLocations?: string[]
   discoveryWorkModels?: string[]
+  /** Injectable posting fetch for the LinkedIn home-country remote check (defaults to cached JD enrichment). */
+  detailFetcher?: (jobs: NormalizedJob[]) => Promise<{ jobs: NormalizedJob[] }>
   /** Injectable wait used for request pacing and rate-limit backoff (tests pass a no-op). */
   sleep?: (ms: number) => Promise<void>
   writeArtifact?: boolean
@@ -314,6 +331,8 @@ const SOURCE_REQUEST_SPACING_MS: Record<string, number> = {
   "linkedin-search": 1_500,
 }
 const RATE_LIMIT_RETRY_DELAY_MS = 30_000
+/** Postings fetched per run for the LinkedIn home-country remote check; cached ones do not count. */
+const LINKEDIN_REMOTE_CHECK_BUDGET = 80
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
@@ -526,7 +545,7 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
       return args
     }
 
-    type RequestOutcome = { jobs: NormalizedJob[] } | { stop: SourceRunResult } | { failed: true }
+    type RequestOutcome = { jobs: NormalizedJob[] } | { stop: Partial<SourceRunDetail> } | { failed: true }
     const request = async (args: string[]): Promise<RequestOutcome> => {
       for (;;) {
         if (requests > 0 && spacingMs) await sleep(spacingMs)
@@ -548,7 +567,7 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
             continue
           }
           if (["authorization_failed", "rate_limited", "blocked"].includes(category) || /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) {
-            return { stop: finish({ status: category, errorCategory: category, error: message.trim() }) }
+            return { stop: { status: category, errorCategory: category, error: message.trim() } }
           }
           errors.push(message.trim())
           return { failed: true }
@@ -572,6 +591,10 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
         ? existingMetadata.acquisitionQueries.filter((value): value is string => typeof value === "string")
         : []
       const acquisitionQueries = [...new Set([...existingQueries, query])]
+      const existingScopes = Array.isArray(existingMetadata.acquisitionScopes)
+        ? existingMetadata.acquisitionScopes.filter((value): value is string => typeof value === "string")
+        : []
+      const acquisitionScopes = locationScope ? [...new Set([...existingScopes, locationScope])] : existingScopes
       byKey.set(key, {
         ...job,
         metadata: {
@@ -579,16 +602,18 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
           ...job.metadata,
           acquisition: { source: sourceName, query, page, fetchedAt, ...(locationScope ? { locationScope } : {}) },
           acquisitionQueries,
+          ...(acquisitionScopes.length ? { acquisitionScopes } : {}),
         },
       })
     }
 
+    let stopped: Partial<SourceRunDetail> | undefined
     if (feed) {
       detail.queriesAttempted = queries.length
       const scope = providerLocationScopes(sourceName, locations, true)[0]
       for (let page = 1; page <= feed.pages; page++) {
         const outcome = await request(buildArgs(queries[0], page, feed.pages, scope))
-        if ("stop" in outcome) return outcome.stop
+        if ("stop" in outcome) { stopped = outcome.stop; break }
         if ("failed" in outcome) break
         for (const job of outcome.jobs) {
           for (const query of queries) {
@@ -598,18 +623,23 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
         if (!outcome.jobs.length) break
       }
     } else {
-      for (const query of queries) {
+      queryLoop: for (const query of queries) {
         detail.queriesAttempted = (detail.queriesAttempted ?? 0) + 1
         for (const scope of providerLocationScopes(sourceName, locations, priorityQueries.has(query.toLowerCase()))) {
           for (let page = 1; page <= pages; page++) {
             const outcome = await request(buildArgs(query, page, pages, scope))
-            if ("stop" in outcome) return outcome.stop
+            if ("stop" in outcome) { stopped = outcome.stop; break queryLoop }
             if ("failed" in outcome) break
             for (const job of outcome.jobs) record(job, query, page, scope)
           }
         }
       }
     }
+    const homeCountry = profileLocationScopes(locations).country
+    if (sourceName === "linkedin-search" && homeCountry) {
+      detail.remoteCheck = await keepRemoteCountryScopeListings(byKey, homeCountry, options)
+    }
+    if (stopped) return finish(stopped)
     const jobs = [...byKey.values()]
     return finish({
       success: errors.length === 0,
@@ -619,6 +649,62 @@ export function makeCliSourceRunnerWithCommand(sourceName: string, build: (query
       uniqueJobs: jobs.length,
     }, jobs)
   }
+}
+
+/**
+ * LinkedIn's guest search ignores its workplace filter, and its pages carry no
+ * workplace type, so the posting text is the only remote marker. A listing
+ * found only through the home-country scope is kept only when its posting
+ * states the role is remote; hybrid, on-site, silent and unfetchable postings
+ * are dropped (an unfetched one is checked again when a later run finds it).
+ * Listings also found through another scope keep the usual handling.
+ */
+export async function keepRemoteCountryScopeListings(byKey: Map<string, NormalizedJob>, country: string, options: PipelineOptions): Promise<RemoteCheckStats> {
+  const stats: RemoteCheckStats = { candidates: 0, unrelatedRole: 0, checked: 0, remote: 0, hybrid: 0, onsite: 0, noRemoteStatement: 0, postingUnavailable: 0 }
+  const toCheck: Array<[string, NormalizedJob]> = []
+  for (const [key, job] of byKey) {
+    const metadata = job.metadata && typeof job.metadata === "object" ? job.metadata as Record<string, unknown> : {}
+    const scopes = Array.isArray(metadata.acquisitionScopes) ? metadata.acquisitionScopes : []
+    if (!scopes.length || scopes.some((scope) => scope !== country)) continue
+    stats.candidates += 1
+    const role = options.searchProfile ? classifyTargetRole(String(job.title ?? ""), options.searchProfile) : "unclear"
+    if (role === "unrelated" || role === "excluded") {
+      byKey.delete(key)
+      stats.unrelatedRole += 1
+      continue
+    }
+    toCheck.push([key, job])
+  }
+  if (!toCheck.length) return stats
+  const fetchDetails = options.detailFetcher ?? ((jobs: NormalizedJob[]) => enrichJobs(jobs, {
+    now: options.now,
+    cachePath: options.detailCachePath,
+    concurrency: 2,
+    maxJobs: LINKEDIN_REMOTE_CHECK_BUDGET,
+  }))
+  const { jobs: fetched } = await fetchDetails(toCheck.map(([, job]) => job))
+  toCheck.forEach(([key, original], index) => {
+    const job = fetched[index] ?? original
+    const description = typeof job.description === "string" ? job.description.trim() : ""
+    if (!description) {
+      byKey.delete(key)
+      stats.postingUnavailable += 1
+      return
+    }
+    stats.checked += 1
+    const model: WorkModel = classifyWorkModel({ title: String(job.title ?? ""), location: typeof job.location === "string" ? job.location : null, description })
+    if (model !== "remote") {
+      byKey.delete(key)
+      if (model === "hybrid") stats.hybrid += 1
+      else if (model === "onsite") stats.onsite += 1
+      else stats.noRemoteStatement += 1
+      return
+    }
+    stats.remote += 1
+    const metadata = job.metadata && typeof job.metadata === "object" ? job.metadata as Record<string, unknown> : {}
+    byKey.set(key, { ...job, metadata: { ...metadata, remoteEvidence: "posting_text" } })
+  })
+  return stats
 }
 
 export function makeCliSourceRunner(sourceName: string): SourceRunner {
