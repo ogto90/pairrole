@@ -77,6 +77,8 @@ export async function runGenericDiscovery(options: GenericDiscoveryOptions): Pro
     try {
       return await runner({
         discoveryQueries: queries,
+        discoveryPriorityQueries: targetedQueries,
+        searchProfile: profile,
         discoveryLocations: locations,
         discoveryWorkModels: workModels,
         limit: options.limit,

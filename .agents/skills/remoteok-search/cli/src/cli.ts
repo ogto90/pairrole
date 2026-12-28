@@ -90,7 +90,8 @@ async function main(): Promise<number> {
   return 1
 }
 
-main().then((code) => process.exit(code)).catch((error) => {
+// Let piped stdout drain: an immediate process.exit() can cut JSON output at 64 KiB.
+main().then((code) => { process.exitCode = code; setTimeout(() => process.exit(code), 5000).unref() }).catch((error) => {
   writeError(error instanceof Error ? error.message : String(error), "INTERNAL_ERROR")
   process.exit(1)
 })
