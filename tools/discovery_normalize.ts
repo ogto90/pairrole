@@ -138,9 +138,14 @@ export function buildSearchQueries(profile: SearchProfileRecord, mode: Discovery
   const precise = unique([...titles, ...values(definition, "target_terms", "targetTerms"), ...positive])
   if (mode === "targeted") return precise.length ? precise : unique(families)
   const broad = unique([...precise, ...adjacent, ...families, ...domains])
-  const synonyms = broad.filter((term) => /\b(?:security|cybersecurity)\b/i.test(term)).map((term) =>
+  // Swap Security/Cybersecurity only in two-word titles ("Security Engineer" ->
+  // "Cybersecurity Engineer"). Longer swaps ("Application Cybersecurity Lead")
+  // are not titles employers use, and each extra query is one more request to
+  // every portal, which is what trips their burst limits.
+  const synonyms = broad.filter((term) => /^(?:security|cybersecurity)\s+\S+$/i.test(term.trim())).map((term) =>
     /\bcybersecurity\b/i.test(term) ? term.replace(/\bcybersecurity\b/gi, "Security") : term.replace(/\bsecurity\b/gi, "Cybersecurity"))
-  return unique([...broad, ...synonyms, ...(synonyms.length ? ["Cybersecurity"] : [])])
+  const mentionsSecurity = broad.some((term) => /\b(?:security|cybersecurity)\b/i.test(term))
+  return unique([...broad, ...synonyms, ...(mentionsSecurity ? ["Cybersecurity"] : [])])
 }
 
 export function text(value: unknown): string {
