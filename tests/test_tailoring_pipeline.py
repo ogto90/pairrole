@@ -55,6 +55,7 @@ def rewrite(unit_id, text, evidence=None):
 
 VALID = plan(
     target_role_reading="Hands-on application security role focused on threat modeling and SAST.",
+    alt_summary_id="as-vuln",  # the fixture approves one summary, so a valid plan picks it
     orders=[ContainerOrder(container_id="role.example-corp", unit_ids=[
         "role.example-corp.b02", "role.example-corp.b01", "role.example-corp.b03", "role.example-corp.b04",
     ])],
@@ -204,7 +205,7 @@ def test_without_guardrails_the_base_page_count_is_the_limit(monkeypatch):
     client = FakeTailoredClient(source)
     calls: list[str] = []
     monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler([2, 2], calls))
-    ai = FakeTailoredAI(VALID)
+    ai = FakeTailoredAI(VALID.model_copy(update={"alt_summary_id": None}))  # no approved summaries here
     report = generate_or_reuse_tailored_cv(client, **generation_args(ai))["row"]["tailoring_report"]
     assert report["page_limit"] == 2 and report["guardrails_present"] is False
     assert len(calls) == 2 and "trailing private note" not in calls[0]  # base compile, then the result
@@ -363,6 +364,77 @@ def test_limit_trims_apply_before_page_trims(monkeypatch):
     report, tex, _ = generate_limited(monkeypatch, limited(limit=3), value, pages=[2, 1])
     assert report["limit_trims"] == ["role.example-corp.b04"]
     assert report["trims"] == ["role.example-corp.b03"]
+
+
+def _removal(unit_id):
+    return UnitEdit(unit_id=unit_id, action="remove", new_text=None, evidence_ids=[], requirement="Space", reason="Least relevant for this job.")
+
+
+def test_a_role_over_its_limit_gets_one_retry_to_choose_the_removal(monkeypatch):
+    """The model picks what to drop instead of code cutting the bottom of its order."""
+
+    chosen = VALID.model_copy(update={"edits": [_removal("role.example-corp.b01"), _removal("role.example-corp.b03")]})
+    client = FakeTailoredClient(limited(limit=2))
+    ai = FakeTailoredAI(outputs=[VALID, chosen])
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler(1, []))
+    report = generate_or_reuse_tailored_cv(client, **generation_args(ai))["row"]["tailoring_report"]
+    assert ai.calls == 2 and report["attempts"] == 2
+    assert report["limit_trims"] == []
+    feedback = ai.requests[1]["input"][3]["content"]
+    assert "Example Corp shows 4 bullets; its limit is 2. Remove the 2 least relevant" in feedback
+    assert report["rejected_violations"][0]["unit_id"] == "role.example-corp"
+
+
+def test_a_broken_retry_falls_back_to_the_first_plan_trimmed_by_code(monkeypatch):
+    client = FakeTailoredClient(limited(limit=2))
+    ai = FakeTailoredAI(outputs=[VALID, OBEYS_INJECTION])
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler(1, []))
+    result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    report = result["row"]["tailoring_report"]
+    assert ai.calls == 2 and result["created"] is True
+    assert report["limit_trims"] == ["role.example-corp.b04", "role.example-corp.b03"]
+    assert result["row"]["tailoring_plan"]["edits"] == []
+
+
+def test_a_plan_within_its_limits_is_not_retried(monkeypatch):
+    report, _, ai = generate_limited(monkeypatch, limited(limit=4), VALID)
+    assert ai.calls == 1 and report["attempts"] == 1 and report["limit_trims"] == []
+
+
+def test_keeping_the_base_summary_gets_one_retry_to_choose_an_approved_one(monkeypatch):
+    keeps_base = VALID.model_copy(update={"alt_summary_id": None})
+    client = FakeTailoredClient()
+    ai = FakeTailoredAI(outputs=[keeps_base, VALID])
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler())
+    result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    report = result["row"]["tailoring_report"]
+    assert ai.calls == 2 and report["attempts"] == 2
+    assert result["row"]["tailoring_plan"]["alt_summary_id"] == "as-vuln"
+    assert "set alt_summary_id" in ai.requests[1]["input"][3]["content"]
+    tex = next(data for _, path, data, _ in client.uploads if path.endswith(".tex")).decode()
+    assert "Security engineer focused on vulnerability management." in tex
+
+
+def test_a_retry_that_still_keeps_the_base_summary_is_accepted(monkeypatch):
+    keeps_base = VALID.model_copy(update={"alt_summary_id": None})
+    client = FakeTailoredClient()
+    ai = FakeTailoredAI(keeps_base)
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler())
+    result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    assert ai.calls == 2 and result["created"] is True
+    assert result["row"]["tailoring_plan"]["alt_summary_id"] is None
+
+
+def test_without_approved_summaries_the_base_summary_is_not_questioned(monkeypatch):
+    source = TEMPLATE_CV.replace(
+        '% [[alt_summary]]\n% id = "as-vuln"\n% use_when = "Vulnerability management roles"\n'
+        '% text = "Security engineer focused on vulnerability management. First security hire at Example Corp."\n', "")
+    assert "as-vuln" not in source
+    client = FakeTailoredClient(source)
+    ai = FakeTailoredAI(VALID.model_copy(update={"alt_summary_id": None}))
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler())
+    generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    assert ai.calls == 1
 
 
 def test_missing_characters_are_read_from_the_compiler_log():

@@ -451,7 +451,10 @@ class FakeTailoredAI:
         if outputs is not None:
             self.outputs = list(outputs)
         else:
-            self.outputs = [TailoringPlan.empty() if output is _DEFAULT_TAILORED_OUTPUT else output]
+            # The fixture CV approves one summary; a plan that keeps the base
+            # summary would be asked once to choose it.
+            default = TailoringPlan.empty().model_copy(update={"alt_summary_id": "as-vuln"})
+            self.outputs = [default if output is _DEFAULT_TAILORED_OUTPUT else output]
 
     class _Responses:
         def __init__(self, owner):
