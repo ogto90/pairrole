@@ -167,6 +167,48 @@ def enforce_bullet_limits(plan: TailoringPlan, ctx: GuardContext) -> tuple[list[
     return trims, unmet
 
 
+def over_limit_violations(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
+    """Containers the plan leaves over their bullet limit while removable bullets remain.
+
+    Code can trim these, but only from the bottom of the order, which may cut
+    evidence the job asks for; the model is asked to choose first.
+    """
+
+    limits = bullet_limits(ctx.guardrails, ctx.template)
+    kept = kept_bullets(ctx.guardrails, ctx.template)
+    resolved = resolve_plan(plan, ctx.template, ctx.guardrails)
+    violations: list[Violation] = []
+    for container in ctx.template.containers:
+        limit = limits.get(container.id)
+        final = [unit_id for unit_id, _ in resolved.bullets.get(container.id, [])]
+        if limit is None or len(final) <= limit or all(unit_id in kept for unit_id in final):
+            continue
+        extra = len(final) - limit
+        violations.append(Violation(
+            rule="G1", unit_id=container.id,
+            message=(
+                f"{container.name} shows {len(final)} bullets; its limit is {limit}. Remove the {extra} least relevant "
+                f"for this job with action \"remove\" and a reason, so code does not cut bullets from the bottom of the order"
+            ),
+        ))
+    return violations
+
+
+def summary_choice_violations(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
+    """With approved summaries, keeping the base summary is asked about once.
+
+    The base summary is written for no job in particular; in blind tests the
+    CVs that kept it scored lowest for their job.
+    """
+
+    if not ctx.guardrails.alt_summary or plan.alt_summary_id is not None:
+        return []
+    return [Violation(
+        rule="G1", unit_id="summary",
+        message="approved summaries exist: set alt_summary_id to the one whose use_when best fits this job instead of keeping the base summary",
+    )]
+
+
 def _next_trim(plan: TailoringPlan, ctx: GuardContext, trims: list[str]) -> str | None:
     protected = _protected(plan)
     kept = kept_bullets(ctx.guardrails, ctx.template)
@@ -281,23 +323,35 @@ def run_tailoring(
     rendered: str | None = None
     ignored_trim_order: list[str] = []
     repaired_orders: list[str] = []
-    for _ in range(2):
+    accepted: TailoringPlan | None = None
+    # A valid plan that leaves a role over its bullet limit, or keeps the base
+    # summary although approved ones exist, gets one retry so the model chooses;
+    # it stays the fallback if the retry is worse.
+    fallback: tuple[TailoringPlan, str, list[str], list[str]] | None = None
+    for attempt in range(2):
         plan = request_plan(ai_client, messages=messages, model=model, reasoning_mode=reasoning_mode, reasoning_effort=reasoning_effort)
         plan, dropped = drop_invalid_trim_order(plan, ctx)
         plan, repaired = repair_orders(plan, ctx)
-        ignored_trim_order, repaired_orders = dropped, repaired
         plans.append(plan)
         try:
-            rendered = evaluate_plan(plan, ctx)
-            break
+            candidate = evaluate_plan(plan, ctx)
         except PlanRejected as exc:
-            rejected.append(exc.violations)
-            messages = [
-                *messages,
-                {"role": "assistant", "content": plan.model_dump_json()},
-                {"role": "user", "content": _violations_block(exc.violations)},
-            ]
-    if rendered is None:
+            issues = exc.violations
+        else:
+            issues = over_limit_violations(plan, ctx) + summary_choice_violations(plan, ctx) if attempt == 0 else []
+            if not issues:
+                accepted, rendered, ignored_trim_order, repaired_orders = plan, candidate, dropped, repaired
+                break
+            fallback = (plan, candidate, dropped, repaired)
+        rejected.append(issues)
+        messages = [
+            *messages,
+            {"role": "assistant", "content": plan.model_dump_json()},
+            {"role": "user", "content": _violations_block(issues)},
+        ]
+    if accepted is None and fallback is not None:
+        accepted, rendered, ignored_trim_order, repaired_orders = fallback
+    if accepted is None or rendered is None:
         location = write_diagnostics({
             **{f"plan-{index + 1}.json": plan.model_dump(mode="json") for index, plan in enumerate(plans)},
             "violations.json": [[item.model_dump() for item in attempt] for attempt in rejected],
@@ -307,7 +361,7 @@ def run_tailoring(
             "The AI's tailoring plan broke the CV rules twice, so nothing was saved. Please retry." + detail
         )
 
-    plan = plans[-1]
+    plan = accepted
     limit_trims, unmet_limits = enforce_bullet_limits(plan, ctx)
     try:
         source, pdf, pages, trims, compiles, missing = fit_to_pages(
