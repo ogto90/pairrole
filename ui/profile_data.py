@@ -13,8 +13,9 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import streamlit as st
+from pydantic import ValidationError
 
-from matching.candidate_profile import CandidateProfile
+from matching.candidate_profile import CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION, CandidateProfile
 from matching.candidate_profile_persistence import (
     PARSER_VERSION,
     PersistenceError,
@@ -326,6 +327,39 @@ def confirm_tailoring_guardrails(client: SupabaseRestClient, *, user_id: str, cv
     return rows[0]
 
 
+def _reusable_profile(
+    client: SupabaseRestClient, *, user_id: str, old_cv: dict[str, Any] | None,
+    old_profile_id: int | None, source: str, model: str,
+) -> CandidateProfile | None:
+    """Return the active profile when the new upload shows the parser exactly what the old CV did.
+
+    The parser reads the CV with comments stripped, so an upload that only edits
+    comments (guardrails, private notes) would give it identical input. Parsing
+    again is not repeatable and makes every Fit rating look old. Anything that
+    cannot be checked falls back to parsing.
+    """
+    if old_cv is None or old_profile_id is None:
+        return None
+    try:
+        old_source = client.download_storage_object(str(old_cv["storage_bucket"]), str(old_cv["file_path"])).decode("utf-8")
+    except Exception:  # noqa: BLE001 - reuse is an optimization; parsing is always safe
+        return None
+    if strip_latex_comments(old_source) != strip_latex_comments(source):
+        return None
+    row = next((r for r in client.list_profiles(user_id, int(old_cv["id"])) if int(r["id"]) == old_profile_id), None)
+    if (
+        row is None
+        or row.get("schema_version") != CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION
+        or row.get("parser_version") != PARSER_VERSION
+        or row.get("model") != model
+    ):
+        return None
+    try:
+        return CandidateProfile.model_validate(row["profile_json"])
+    except (KeyError, ValidationError):
+        return None
+
+
 def save_and_parse_base_cv(
     client: SupabaseRestClient, *, user_id: str, filename: str, data: bytes,
     parser: Callable[..., CandidateProfile], model: str,
@@ -342,6 +376,10 @@ def save_and_parse_base_cv(
     old_profiles = client.list_active_profiles_for_user(user_id)
     if len(old_profiles) > 1 or (old_profiles and (old_cv_id is None or int(old_profiles[0]["cv_version_id"]) != old_cv_id)):
         raise PersistenceError("The active CV and CandidateProfile lineage is inconsistent; replacement was not started.")
+    reused = _reusable_profile(
+        client, user_id=user_id, old_cv=active_cvs[0] if active_cvs else None,
+        old_profile_id=int(old_profiles[0]["id"]) if old_profiles else None, source=source, model=model,
+    )
 
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", PurePosixPath(filename).name).strip("._") or "resume.tex"
     if not safe_name.lower().endswith(".tex"):
@@ -367,7 +405,8 @@ def save_and_parse_base_cv(
             raise PersistenceError("The new CV version could not be verified as owned by the current user.")
         cv_row = inserted[0]
         cv_id = int(cv_row["id"])
-        profile = CandidateProfile.model_validate(parser(source, cv_id).model_dump(mode="python"))
+        parsed = reused.model_copy(update={"source_cv_version_id": cv_id}) if reused else parser(source, cv_id)
+        profile = CandidateProfile.model_validate(parsed.model_dump(mode="python"))
         if profile.source_cv_version_id != cv_id:
             raise PersistenceError("The parsed CandidateProfile does not reference the uploaded CV version.")
         if client.list_profiles(user_id, cv_id):
@@ -401,7 +440,10 @@ def save_and_parse_base_cv(
             if _rollback_activation(client, user_id=user_id, new_cv_id=cv_id, new_profile_id=profile_id, old_cv_id=old_cv_id, old_profiles=old_profiles):
                 raise PersistenceError("The new CV/Profile pair failed read-back verification; the previous pair was restored.")
             raise PersistenceError("CV/Profile read-back failed and rollback could not be fully verified; inspect this user's Profile before continuing.")
-        return {"cv_version_id": cv_id, "candidate_profile_id": profile_id, "input_sha256": sha256_bytes(data)}
+        return {
+            "cv_version_id": cv_id, "candidate_profile_id": profile_id, "input_sha256": sha256_bytes(data),
+            "profile_reused": reused is not None,
+        }
     except Exception:  # noqa: BLE001 - clean up on any failure, then re-raise
         if cv_row is None:
             try:

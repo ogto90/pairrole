@@ -4,8 +4,13 @@ from types import SimpleNamespace
 import pytest
 
 import ui.profile as profile_ui
-from matching.candidate_profile import representative_profile
-from matching.candidate_profile_persistence import PersistenceError
+from matching.candidate_profile import (
+    CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION,
+    CandidateProfile,
+    representative_profile,
+)
+from matching.candidate_profile_persistence import PARSER_VERSION, PersistenceError
+from matching.holistic_matcher import candidate_projection_sha256
 from ui.profile_data import (
     base_cv_source_filename,
     save_and_parse_base_cv,
@@ -172,6 +177,72 @@ def test_success_activates_new_cv_profile_and_preserves_old_history():
     assert len(client.cvs) == 2 and len(client.profiles) == 2
     assert client.storage[("cv-artifacts", client.cvs[1]["file_path"])] == VALID_TEX
     assert result["input_sha256"]
+
+
+def _reusable_client(**row_updates):
+    client = FakeProfileClient()
+    client.profiles[0].update({
+        "schema_version": CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION, "parser_version": PARSER_VERSION, "model": "test",
+        **row_updates,
+    })
+    return client
+
+
+def _comment_only_edit(data):
+    return b"% private note\n" + data.replace(b"\\begin{document}\n", b"\\begin{document}\n% [guardrails]\n%   page_limit = 2\n")
+
+
+def _parse_and_count(calls):
+    def parse(source, cv_id):
+        calls.append(cv_id)
+        return representative_profile().model_copy(update={"source_cv_version_id": cv_id})
+    return parse
+
+
+def test_comment_only_upload_reuses_the_active_profile_without_parsing():
+    client = _reusable_client()
+    calls = []
+    result = save_and_parse_base_cv(
+        client, user_id="user-a", filename="new.tex", data=_comment_only_edit(VALID_TEX),
+        parser=_parse_and_count(calls), model="test",
+    )
+    assert calls == []
+    assert result["profile_reused"] is True
+    old, new = client.profiles
+    assert new["id"] == result["candidate_profile_id"] and new["is_active"] and not old["is_active"]
+    assert new["profile_json"]["source_cv_version_id"] == result["cv_version_id"] == 2
+    old_profile = CandidateProfile.model_validate(old["profile_json"])
+    new_profile = CandidateProfile.model_validate(new["profile_json"])
+    assert new_profile.model_copy(update={"source_cv_version_id": 1}) == old_profile
+    assert candidate_projection_sha256(new_profile) == candidate_projection_sha256(old_profile)
+
+
+@pytest.mark.parametrize(
+    ("data", "row_updates"),
+    [
+        (VALID_TEX.replace(b"meaningful.", b"meaningful and new."), {}),
+        (VALID_TEX, {"parser_version": "older"}),
+        (VALID_TEX, {"model": "other-model"}),
+        (VALID_TEX, {"schema_version": "1.0"}),
+        (VALID_TEX, {"profile_json": {"not": "a profile"}}),
+    ],
+    ids=["visible-text-changed", "parser-version", "model", "schema-version", "invalid-profile"],
+)
+def test_upload_parses_again_unless_the_old_profile_is_safe_to_reuse(data, row_updates):
+    client = _reusable_client(**row_updates)
+    calls = []
+    result = save_and_parse_base_cv(client, user_id="user-a", filename="new.tex", data=data, parser=_parse_and_count(calls), model="test")
+    assert calls == [2]
+    assert result["profile_reused"] is False
+
+
+def test_unreadable_old_cv_falls_back_to_parsing():
+    client = _reusable_client()
+    client.storage.pop(("cv-artifacts", "user-a/base/old.tex"))
+    calls = []
+    result = save_and_parse_base_cv(client, user_id="user-a", filename="new.tex", data=VALID_TEX, parser=_parse_and_count(calls), model="test")
+    assert calls == [2]
+    assert result["profile_reused"] is False
 
 
 def test_search_preference_save_preserves_unedited_values_and_scopes_owner():
