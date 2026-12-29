@@ -73,6 +73,7 @@ The owner's tailoring rules live in a LaTeX comment block in the base CV, writte
 
 - **Validation.** Unknown keys, TOML errors, duplicate ids, regexes that do not compile, a bank or `bullet_limit` `role` that matches no container, a `keep_bullets` entry that does not match exactly one bullet, more kept bullets in a container than its limit, a `locked_text` entry missing from the CV, and a `do_not_claim` pattern that already matches the CV all reject the upload with a clear message.
 - **Trust.** The CV file is untrusted. After upload, Profile shows every rule. Tailoring stays disabled until the owner clicks **Confirm guardrails**. The confirmed JSON, its SHA-256 and the confirmation time are stored with the base CV version. A new upload with an identical block keeps the confirmation; any change resets it.
+- **Approved summaries.** When the block has `[[alt_summary]]` entries, the summary is locked for the model: it sets `alt_summary_id` to the entry whose `use_when` fits the job, or keeps the base summary. It never writes a summary of its own, because a free rewrite is where unsupported claims got in. Approved text is used verbatim and skips the text guards, so write each entry with the locked text and at about the base summary's length.
 - **No block.** Tailoring runs with defaults: no locked text, no do-not-claim rules, no bank or facts, no spelling rule, and the base CV's compiled page count as the page limit.
 - **Privacy.** Every full-line comment, including this block, and the text of every trailing comment is removed before the CV reaches the CV parser or the tailoring model, and before the tailored `.tex` is written. The model receives guardrails only in its own `<guardrails>` input, without the regexes.
 
@@ -80,7 +81,7 @@ The owner's tailoring rules live in a LaTeX comment block in the base CV, writte
 
 1. Parse the comment-stripped base CV into units, and load the confirmed guardrails.
 2. Send one request with `<cv_units>`, `<facts>`, `<bullet_bank>`, `<guardrails>`, `<candidate_profile>` and `<job>` (title and description only). The system prompt (`TAILORING_PLAN_PROMPT`) is profession-neutral; candidate-specific rules come only from guardrails.
-3. Check the plan with guards G1–G10, render it, and check the rendered document.
+3. Drop any `trim_order` ids the plan may not name (anything but bullets, inserted bank bullets and skill entries `skills.rNN.eNN`) and repeated ids. `trim_order` only ranks removal candidates, so this changes no text; the dropped ids are reported as `ignored_trim_order`. Then check the plan with guards G1–G10, render it, and check the rendered document.
 4. If any guard fails, retry once. The retry sends the rejected plan and the violation list (rule, unit id, short message; never job-description text). A second failure saves nothing and writes private diagnostics.
 5. Apply bullet limits. The model sees them in `<guardrails>` (`bullet_limits`, keyed by container id) and kept bullets as units with `"keep": true`, and is asked to remove the least relevant bullets itself, with reasons. Any bullets still over a limit are removed by code: first those named in `trim_order`, then from the bottom of the container's final order; kept bullets and bullets containing locked text are never removed, and bullets cited for hard or core requirements go last. A limit that cannot be met is reported as a warning.
 6. Compile in the sandbox and read the page count from the TeX log. While the CV is over the page limit, remove the next unit in the plan's `trim_order`, up to six compiles. Trimming skips locked units, any unit whose removal would empty a role, project or skill row, units that contain locked text, kept bullets, and (while other candidates remain) units cited for hard or core requirements.
@@ -88,7 +89,7 @@ The owner's tailoring rules live in a LaTeX comment block in the base CV, writte
 
 | Guard | Rejects |
 | --- | --- |
-| G1 Plan integrity | Unknown or duplicate ids; edits to locked units; removing a kept bullet; incomplete reorders; bank bullets in the wrong container; an alternative and an edit for the same headline or summary; rewrites without evidence; empty roles or projects |
+| G1 Plan integrity | Unknown or duplicate ids; edits to locked units; removing a kept bullet; incomplete reorders; bank bullets in the wrong container; an alternative and an edit for the same headline or summary; any summary rewrite when guardrails list approved summaries; rewrites without evidence; empty roles or projects |
 | G2 Locked content | Any change to the preamble or locked spans; skill categories changed or entries added; a `locked_text` string that is no longer present verbatim |
 | G3 Numbers | A number (digits, ranges, `10+`, `%`, years or number words) that the cited evidence does not state |
 | G4 Terms | Acronyms, product names and other term-like tokens that are not in the cited evidence; a term found only in the job description is always rejected |
@@ -99,7 +100,7 @@ The owner's tailoring rules live in a LaTeX comment block in the base CV, writte
 | G9 Leakage | Evidence-level wording, guardrail claim text, internal ids, input tag names, and URLs not in the base CV |
 | G10 Text safety | Control characters, line breaks, LaTeX/Markdown/HTML markup and over-long fields |
 
-Warnings do not block a result. They appear when more than 40% of editable units change, when a hard or core requirement is a gap, when bullets were removed for a bullet limit (or a limit could not be met), when a bullet cited for a hard or core requirement was removed for a limit, and when trimming was applied.
+Warnings do not block a result. They appear when the plan rewords or removes more than 40% of editable units (reordering and approved alternatives do not count; the report keeps the overall `changed_unit_ratio` as well), when a hard or core requirement is a gap, when bullets were removed for a bullet limit (or a limit could not be met), when a bullet cited for a hard or core requirement was removed for a limit, and when trimming was applied.
 
 Approved alternatives and verbatim bank bullets are owner-written, so the evidence guards (G3–G5, G7–G10) do not apply to them. Do-not-claim rules and locked-content checks still do.
 

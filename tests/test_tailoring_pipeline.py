@@ -89,6 +89,8 @@ def test_model_input_and_artifact_never_contain_comments(monkeypatch):
     assert report["guardrails_present"] is True
     assert any("gap" in warning for warning in report["warnings"])
     assert 0 < report["changed_unit_ratio"] < 0.4
+    assert report["ignored_trim_order"] == []
+    assert isinstance(report["reworded_or_removed_units"], int)
 
 
 def test_prompt_injection_obeyed_by_the_model_is_rejected(monkeypatch, private_diagnostics):
@@ -119,6 +121,20 @@ def test_invalid_then_valid_plan_is_accepted(monkeypatch):
     assert report["attempts"] == 2
     assert report["violations"] == []
     assert {item["rule"] for item in report["rejected_violations"]} >= {"G5"}
+
+
+def test_a_skill_row_in_trim_order_is_ignored_without_a_retry(monkeypatch):
+    client = FakeTailoredClient()
+    sloppy = VALID.model_copy(update={"trim_order": ["skills.r03", *VALID.trim_order]})
+    ai = FakeTailoredAI(sloppy)
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler())
+    result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    assert ai.calls == 1
+    row = result["row"]
+    report = row["tailoring_report"]
+    assert report["attempts"] == 1 and report["rejected_violations"] == []
+    assert report["ignored_trim_order"] == ["skills.r03"]
+    assert "skills.r03" not in row["tailoring_plan"]["trim_order"]
 
 
 def test_two_invalid_plans_persist_nothing_and_write_private_diagnostics(monkeypatch, private_diagnostics):
@@ -347,3 +363,12 @@ def test_limit_trims_apply_before_page_trims(monkeypatch):
     report, tex, _ = generate_limited(monkeypatch, limited(limit=3), value, pages=[2, 1])
     assert report["limit_trims"] == ["role.example-corp.b04"]
     assert report["trims"] == ["role.example-corp.b03"]
+
+
+def test_missing_characters_are_read_from_the_compiler_log():
+    from matching.tailoring_pipeline import missing_characters
+
+    log = "Missing character: There is no \u2013 (U+2013) in font ec-phvr!\nMissing character: There is no \u2013 (U+2013) in font ec-phvr!\n"
+    assert missing_characters({"log": log}) == ["\u2013 (U+2013)"]
+    assert missing_characters({"log": "Output written"}) == []
+    assert missing_characters({}) == []
