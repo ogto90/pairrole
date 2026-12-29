@@ -26,11 +26,25 @@ _ESCAPES = {
     "}": r"\}",
     "~": r"\textasciitilde{}",
     "^": r"\textasciicircum{}",
+    # Typographic punctuation as plain TeX. lualatex with the template's T1
+    # Type 1 fonts has no glyph for these code points and silently drops them
+    # ("2–3 sessions" printed as "23 sessions"); the ligatures print under
+    # both engines, and latex_plain_text reads them back as the same characters.
+    "\u2013": "--",
+    "\u2014": "---",
+    "\u2018": "`",
+    "\u2019": "'",
+    "\u201c": "``",
+    "\u201d": "''",
+    "\u2026": r"\ldots{}",
+    "\u00a0": "~",
+    "\u2011": "-",
+    "\u2212": "-",
 }
 
 
 def escape_latex(text: str) -> str:
-    """Escape TeX specials; UTF-8 punctuation passes through unchanged."""
+    """Escape TeX specials and write typographic punctuation as TeX ligatures."""
 
     return "".join(_ESCAPES.get(char, char) for char in text)
 

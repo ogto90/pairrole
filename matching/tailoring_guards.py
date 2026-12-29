@@ -23,7 +23,7 @@ from .cv_template import (
 )
 from .holistic_matcher import CandidateProjection
 from .tailoring_guardrails import TailoringGuardrails, bank_container, kept_bullets
-from .tailoring_plan import TailoringPlan
+from .tailoring_plan import ContainerOrder, TailoringPlan
 
 EVIDENCE_MARKER = re.compile(
     r"\b(?:skills[- ]level(?:\s+knowledge)?|evidence\s+level|fundamentals[- ]level|"
@@ -186,6 +186,10 @@ def check_integrity(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
         elif unit.kind == "summary":
             if plan.alt_summary_id is not None:
                 add(unit.id, "summary is both replaced by an alternative and edited")
+            elif guardrails.alt_summary:
+                # Approved summaries replace free rewriting: free summaries were
+                # where unsupported claims crept in.
+                add(unit.id, "the summary is not rewritten when approved summaries exist; set alt_summary_id or keep the base summary")
             if edit.action == "remove":
                 add(unit.id, "the summary cannot be removed")
         elif unit.kind == "skill_row":
@@ -264,6 +268,8 @@ def check_integrity(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
         if sorted(change.entries) != sorted(row.entries) or len(set(change.entries)) != len(change.entries):
             add(change.row_id, "skill row entries must be exactly the row's existing entries, reordered")
 
+    # drop_invalid_trim_order() cleans trim_order before the guards run, so
+    # these checks are a backstop for plans that skip that step.
     trimmable = {b.id for c in template.containers for b in c.bullets}
     trimmable |= {item for ids in inserted.values() for item in ids}
     trimmable |= set(template.skill_entry_ids())
@@ -279,6 +285,70 @@ def check_integrity(plan: TailoringPlan, ctx: GuardContext) -> list[Violation]:
             if unit_id not in coverage_ids:
                 add(unit_id[:60], "coverage points to an unknown id")
     return violations
+
+
+def repair_orders(plan: TailoringPlan, ctx: GuardContext) -> tuple[TailoringPlan, list[str]]:
+    """Make each order a complete permutation of its container's remaining units.
+
+    An order only arranges units that exist, so repairing it changes no text:
+    keep the model's sequence for units that belong, drop ids that do not
+    (removed, unknown or repeated) and append forgotten units in base order.
+    Orders for unknown or repeated containers are left for G1 to reject.
+    Returns the plan and the ids of the containers that were repaired.
+    """
+    template = ctx.template
+    removed = {edit.unit_id for edit in plan.edits if edit.action == "remove"}
+    inserted: dict[str, list[str]] = {}
+    for insertion in plan.insertions:
+        if insertion.bank_id not in inserted.get(insertion.container_id, []):
+            inserted.setdefault(insertion.container_id, []).append(insertion.bank_id)
+    containers = {container.id: container for container in template.containers}
+    orders: list[ContainerOrder] = []
+    repaired: list[str] = []
+    seen: set[str] = set()
+    for order in plan.orders:
+        if order.container_id == "skills" and template.skills:
+            expected = [row.id for row in template.skills.rows]
+        elif order.container_id in containers and order.container_id not in seen:
+            expected = [b.id for b in containers[order.container_id].bullets if b.id not in removed]
+            expected += inserted.get(order.container_id, [])
+        else:
+            orders.append(order)
+            seen.add(order.container_id)
+            continue
+        seen.add(order.container_id)
+        allowed = set(expected)
+        kept = [unit_id for unit_id in dict.fromkeys(order.unit_ids) if unit_id in allowed]
+        fixed = kept + [unit_id for unit_id in expected if unit_id not in kept]
+        if fixed != order.unit_ids:
+            repaired.append(order.container_id[:60])
+            order = order.model_copy(update={"unit_ids": fixed})
+        orders.append(order)
+    if not repaired:
+        return plan, []
+    return plan.model_copy(update={"orders": orders}), repaired
+
+
+def drop_invalid_trim_order(plan: TailoringPlan, ctx: GuardContext) -> tuple[TailoringPlan, list[str]]:
+    """Remove trim_order ids it may not name, and repeats, instead of rejecting the plan.
+
+    trim_order only ranks removal candidates, so ignoring a bad entry changes
+    no CV text. Models often name a whole skill row there; rejecting the plan
+    for that cost a second model call.
+    """
+    allowed = {bullet.id for container in ctx.template.containers for bullet in container.bullets}
+    allowed |= {insertion.bank_id for insertion in plan.insertions}
+    allowed |= set(ctx.template.skill_entry_ids())
+    kept: list[str] = []
+    dropped: list[str] = []
+    for unit_id in plan.trim_order:
+        if unit_id in allowed and unit_id not in kept:
+            kept.append(unit_id)
+        else:
+            dropped.append(unit_id[:60])
+    if not dropped:
+        return plan, []
+    return plan.model_copy(update={"trim_order": kept}), dropped
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +439,11 @@ def _is_term(token: str, sentence_start: bool) -> bool:
 
 
 def contains_term(text: str, term: str) -> bool:
+    parts = [part for part in term.split("/") if part]
+    if len(parts) > 1 and all(re.search(r"[A-Za-z]", part) for part in parts):
+        # "SAST/SCA" names SAST and SCA; it is supported when every part is.
+        if all(contains_term(text, part) for part in parts):
+            return True
     candidates = [term]
     if term.endswith("s") and len(term) > 2:
         candidates.append(term[:-1])
@@ -532,7 +607,11 @@ def check_length(texts: list[NewText]) -> list[Violation]:
         elif item.kind == "summary":
             limit = int(len(item.original) * 1.10)
             if len(item.text) > limit:
-                violations.append(Violation(rule="G8", unit_id=item.unit_id, message=f"summary is {len(item.text)} characters; the limit is {limit}"))
+                words, word_limit = len(item.text.split()), len(item.original.split())
+                violations.append(Violation(
+                    rule="G8", unit_id=item.unit_id,
+                    message=f"summary is {len(item.text)} characters ({words} words); the limit is {limit} characters, so use at most {word_limit} words",
+                ))
         elif item.kind == "headline":
             if len(item.text) > HEADLINE_MAX:
                 violations.append(Violation(rule="G8", unit_id=item.unit_id, message=f"headline line is longer than {HEADLINE_MAX} characters"))
@@ -686,10 +765,17 @@ def check_rendered(rendered: str, plan: TailoringPlan, ctx: GuardContext) -> lis
 class PlanStats:
     changed_units: int
     editable_units: int
+    reworded_or_removed_units: int = 0
 
     @property
     def ratio(self) -> float:
+        """Every change, reordering and approved alternatives included."""
         return self.changed_units / self.editable_units if self.editable_units else 0.0
+
+    @property
+    def reworded_or_removed_ratio(self) -> float:
+        """Only units whose text the model rewrote or that it removed."""
+        return self.reworded_or_removed_units / self.editable_units if self.editable_units else 0.0
 
 
 def plan_stats(plan: TailoringPlan, ctx: GuardContext) -> PlanStats:
@@ -714,7 +800,8 @@ def plan_stats(plan: TailoringPlan, ctx: GuardContext) -> PlanStats:
             base_order = [bullet.id for bullet in container.bullets if bullet.id not in removed] if container else []
         final = [unit_id for unit_id in order.unit_ids if unit_id in base_order]
         changed |= {unit_id for unit_id, original in zip(final, base_order, strict=False) if unit_id != original}
-    return PlanStats(len(changed), editable + len(plan.insertions))
+    edited = {edit.unit_id for edit in plan.edits}
+    return PlanStats(len(changed), editable + len(plan.insertions), len(edited))
 
 
 def _row_entries(ctx: GuardContext, row_id: str) -> tuple[str, ...]:
@@ -728,8 +815,11 @@ def plan_warnings(
 ) -> list[str]:
     warnings = []
     stats = plan_stats(plan, ctx)
-    if stats.ratio > 0.40:
-        warnings.append(f"The plan changes {stats.ratio:.0%} of editable units (more than 40%).")
+    # Reordering is the point of tailoring, so it does not count toward this warning.
+    if stats.reworded_or_removed_ratio > 0.40:
+        warnings.append(
+            f"The plan rewords or removes {stats.reworded_or_removed_ratio:.0%} of editable units (more than 40%)."
+        )
     gaps = [entry for entry in plan.coverage if entry.priority in {"hard", "core"} and entry.status == "gap"]
     if gaps:
         warnings.append(f"{len(gaps)} hard or core requirement{'s' if len(gaps) != 1 else ''} not supported by the evidence (gap).")

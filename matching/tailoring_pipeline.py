@@ -19,7 +19,16 @@ from pydantic import ValidationError
 
 from .cv_template import TEMPLATE_CONTRACT_VERSION, CVTemplate
 from .tailoring_guardrails import TailoringGuardrails, bullet_limits, kept_bullets
-from .tailoring_guards import GuardContext, Violation, check_plan, check_rendered, plan_stats, plan_warnings
+from .tailoring_guards import (
+    GuardContext,
+    Violation,
+    check_plan,
+    check_rendered,
+    drop_invalid_trim_order,
+    plan_stats,
+    plan_warnings,
+    repair_orders,
+)
 from .tailoring_plan import TAILORING_PLAN_PROMPT, TailoringPlan, render_user_message
 from .tailoring_render import RENDERER_VERSION, render_plan, resolve_plan
 
@@ -187,9 +196,19 @@ def _next_trim(plan: TailoringPlan, ctx: GuardContext, trims: list[str]) -> str 
     return choices[0] if choices else None
 
 
+_MISSING_CHARACTER = re.compile(r"Missing character: There is no (.+?) \(U\+([0-9A-Fa-f]{4,6})\)")
+
+
+def missing_characters(diagnostics: dict[str, Any]) -> list[str]:
+    """Characters the compiler could not print, as "– (U+2013)", from its log."""
+
+    found = dict.fromkeys(f"{char} (U+{code.upper()})" for char, code in _MISSING_CHARACTER.findall(str(diagnostics.get("log") or "")))
+    return list(found)[:10]
+
+
 def fit_to_pages(
     plan: TailoringPlan, ctx: GuardContext, *, page_limit: int, compiler: Compiler, fixed_trims: tuple[str, ...] = (),
-) -> tuple[str, bytes, int, list[str], int]:
+) -> tuple[str, bytes, int, list[str], int, list[str]]:
     """Compile, trimming in the plan's trim_order until the page limit is met.
 
     ``fixed_trims`` (bullet-limit removals) are always applied; the returned
@@ -210,7 +229,7 @@ def fit_to_pages(
         compiles += 1
         pages = page_count(diagnostics)
         if pages <= page_limit:
-            return rendered, pdf, pages, trims, compiles
+            return rendered, pdf, pages, trims, compiles, missing_characters(diagnostics)
         candidate = _next_trim(plan, ctx, [*fixed_trims, *trims]) if compiles < MAX_COMPILES else None
         if candidate is None:
             raise TailoredCVError(
@@ -260,8 +279,13 @@ def run_tailoring(
     plans: list[TailoringPlan] = []
     rejected: list[list[Violation]] = []
     rendered: str | None = None
+    ignored_trim_order: list[str] = []
+    repaired_orders: list[str] = []
     for _ in range(2):
         plan = request_plan(ai_client, messages=messages, model=model, reasoning_mode=reasoning_mode, reasoning_effort=reasoning_effort)
+        plan, dropped = drop_invalid_trim_order(plan, ctx)
+        plan, repaired = repair_orders(plan, ctx)
+        ignored_trim_order, repaired_orders = dropped, repaired
         plans.append(plan)
         try:
             rendered = evaluate_plan(plan, ctx)
@@ -286,7 +310,7 @@ def run_tailoring(
     plan = plans[-1]
     limit_trims, unmet_limits = enforce_bullet_limits(plan, ctx)
     try:
-        source, pdf, pages, trims, compiles = fit_to_pages(
+        source, pdf, pages, trims, compiles, missing = fit_to_pages(
             plan, ctx, page_limit=page_limit, compiler=compiler, fixed_trims=tuple(limit_trims),
         )
     except TailoredCVError as exc:
@@ -304,7 +328,10 @@ def run_tailoring(
         "attempts": len(plans),
         "rejected_violations": [item.model_dump() for item in (rejected[0] if rejected else [])],
         "violations": [],
-        "warnings": plan_warnings(plan, ctx, trims=tuple(trims), limit_trims=tuple(limit_trims)) + unmet_limits,
+        "warnings": plan_warnings(plan, ctx, trims=tuple(trims), limit_trims=tuple(limit_trims)) + unmet_limits + (
+            [f"The PDF could not print {', '.join(missing)}; check the wording around it."] if missing else []
+        ),
+        "missing_characters": missing,
         "limit_trims": limit_trims,
         "trims": trims,
         "page_count": pages,
@@ -313,5 +340,8 @@ def run_tailoring(
         "changed_units": stats.changed_units,
         "editable_units": stats.editable_units,
         "changed_unit_ratio": round(stats.ratio, 4),
+        "reworded_or_removed_units": stats.reworded_or_removed_units,
+        "ignored_trim_order": ignored_trim_order[:20],
+        "repaired_orders": repaired_orders,
     }
     return TailoringResult(source, pdf, plan, report)

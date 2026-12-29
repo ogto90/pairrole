@@ -312,7 +312,14 @@ def check_lines(report: dict[str, Any]) -> list[str]:
     if report.get("page_count") is not None:
         lines.append(f"Pages: {report['page_count']} of {report.get('page_limit')} allowed.")
     if report.get("changed_unit_ratio") is not None:
-        lines.append(f"Changed units: {float(report['changed_unit_ratio']):.0%} ({report.get('changed_units')} of {report.get('editable_units')}).")
+        line = f"Changed units: {float(report['changed_unit_ratio']):.0%} ({report.get('changed_units')} of {report.get('editable_units')})"
+        if report.get("reworded_or_removed_units") is not None:
+            line += f"; reworded or removed: {report['reworded_or_removed_units']}"
+        lines.append(line + ".")
+    if report.get("repaired_orders"):
+        lines.append("Bullet order completed by code for: " + ", ".join(str(item) for item in report["repaired_orders"]) + ".")
+    if report.get("ignored_trim_order"):
+        lines.append("Ignored in the plan's trim order: " + ", ".join(str(item) for item in report["ignored_trim_order"]) + ".")
     if report.get("limit_trims"):
         lines.append("Removed for bullet limits: " + ", ".join(str(item) for item in report["limit_trims"]) + ".")
     if report.get("trims"):

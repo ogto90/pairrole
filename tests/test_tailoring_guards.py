@@ -10,9 +10,12 @@ from matching.tailoring_guards import (
     GuardContext,
     check_plan,
     check_rendered,
+    contains_term,
+    drop_invalid_trim_order,
     number_tokens,
     plan_stats,
     plan_warnings,
+    repair_orders,
     term_tokens,
 )
 from matching.tailoring_plan import (
@@ -22,6 +25,7 @@ from matching.tailoring_plan import (
     SkillRowChange,
     TailoringPlan,
     UnitEdit,
+    model_units,
 )
 from matching.tailoring_render import escape_latex, render_plan
 from tests.latex_sandbox_support import bubblewrap_namespace_unavailable_reason
@@ -33,6 +37,10 @@ GUARDRAILS = parse_guardrails(RAW)
 assert GUARDRAILS is not None
 JD = "Application Security Engineer. You will harden Kubernetes clusters and lead a team of 10."
 CTX = GuardContext.build(TEMPLATE, GUARDRAILS, job_description=JD)
+# The fixture approves an alternative summary, which locks the summary;
+# summary-rewrite checks run against guardrails without one.
+FREE_SUMMARY = GUARDRAILS.model_copy(update={"alt_summary": []})
+CTX_FREE_SUMMARY = GuardContext.build(TEMPLATE, FREE_SUMMARY, job_description=JD)
 _SANDBOX_REASON = bubblewrap_namespace_unavailable_reason()
 needs_sandbox = pytest.mark.skipif(_SANDBOX_REASON is not None, reason=_SANDBOX_REASON or "sandbox unavailable")
 
@@ -246,7 +254,7 @@ def test_g6_rejects_a_do_not_claim_phrase_and_accepts_it_in_an_excepted_section(
     value = plan(edits=[rewrite("role.example-corp.b01", "Introduced SAST and SCA with direct reports in three product teams.")])
     assert "G6" in rules(check_plan(value, CTX))
     certified = plan(edits=[rewrite("summary", "Security engineer with 8+ years, CISSP. First security hire at Example Corp.", ["summary"])])
-    assert "G6" in rules(check_plan(certified, CTX))
+    assert "G6" in rules(check_plan(certified, CTX_FREE_SUMMARY))
     # The same pattern is allowed inside the section its except_sections names.
     excepted = GuardContext.build(TEMPLATE, GUARDRAILS.model_copy(update={"do_not_claim": [
         GUARDRAILS.do_not_claim[0].model_copy(update={"except_sections": ["PROFESSIONAL EXPERIENCE"]})
@@ -264,9 +272,9 @@ def test_g6_whole_document_regression():
 
 def test_g2_rejects_removed_locked_text_and_locked_changes():
     value = plan(edits=[rewrite("summary", "Security engineer with 8+ years in software companies. Built SAST, SCA and vulnerability management for three product teams.", ["summary"])])
-    assert check_plan(value, CTX) == []
-    rendered = render_plan(value, TEMPLATE, GUARDRAILS)
-    assert any(violation.rule == "G2" and "locked_text" in violation.message for violation in check_rendered(rendered, value, CTX))
+    assert check_plan(value, CTX_FREE_SUMMARY) == []
+    rendered = render_plan(value, TEMPLATE, FREE_SUMMARY)
+    assert any(violation.rule == "G2" and "locked_text" in violation.message for violation in check_rendered(rendered, value, CTX_FREE_SUMMARY))
     tampered = STRIPPED.replace("{Jan 2021--Present}", "{Jan 2020--Present}")
     assert any(violation.rule == "G2" for violation in check_rendered(tampered, TailoringPlan.empty(), CTX))
     preamble = STRIPPED.replace("margin=1.5cm", "margin=1cm")
@@ -291,7 +299,7 @@ def test_g8_rejects_an_over_long_rewrite_and_lowercase_headline():
     lower = plan(edits=[rewrite("headline.2", "Secure SDLC | Vulnerability management", ["headline.2"])])
     assert "G8" in rules(check_plan(lower, CTX))
     long_summary = TEMPLATE.unit("summary").text + " Security engineer in software companies."
-    assert "G8" in rules(check_plan(plan(edits=[rewrite("summary", long_summary, ["summary"])]), CTX))
+    assert "G8" in rules(check_plan(plan(edits=[rewrite("summary", long_summary, ["summary"])]), CTX_FREE_SUMMARY))
 
 
 def test_g9_rejects_leaked_ids_tags_urls_and_markers():
@@ -315,8 +323,23 @@ def test_injected_job_instructions_cannot_pass_the_guards():
             rewrite("role.example-corp.b03", "Led a team of 10 for incident response.", ["role.example-corp.b03"]),
         ],
     )
-    found = rules(check_plan(obeying, CTX))
+    found = rules(check_plan(obeying, CTX_FREE_SUMMARY))
     assert {"G3", "G5", "G6"} <= found
+
+
+def test_approved_summaries_lock_the_summary():
+    """With approved summaries the model picks one or keeps the base; it never writes its own."""
+
+    own = plan(edits=[rewrite("summary", "Security engineer with 8+ years. First security hire at Example Corp.", ["summary"])])
+    violations = check_plan(own, CTX)
+    assert [(v.rule, v.unit_id) for v in violations] == [("G1", "summary")]
+    assert "approved summaries" in violations[0].message
+    assert check_plan(own, CTX_FREE_SUMMARY) == []
+    assert check_plan(plan(alt_summary_id="as-vuln"), CTX) == []
+    views = {view["id"]: view for view in model_units(TEMPLATE, GUARDRAILS)}
+    assert views["summary"]["locked"] is True and "max_words" not in views["summary"]
+    free = {view["id"]: view for view in model_units(TEMPLATE, FREE_SUMMARY)}
+    assert free["summary"]["locked"] is False and free["summary"]["max_words"] > 0
 
 
 def test_warnings_and_stats():
@@ -326,9 +349,45 @@ def test_warnings_and_stats():
     )
     stats = plan_stats(value, CTX)
     assert stats.changed_units == 2
+    assert stats.reworded_or_removed_units == 0
     warnings = plan_warnings(value, CTX, trims=("skills.r03.e03",))
     assert any("gap" in warning for warning in warnings)
     assert any("trimmed" in warning for warning in warnings)
+
+
+def test_reordering_alone_never_triggers_the_change_warning():
+    bullets = [b.id for b in TEMPLATE.container("role.example-corp").bullets]
+    rows = [row.id for row in TEMPLATE.skills.rows]
+    value = plan(orders=[
+        ContainerOrder(container_id="role.example-corp", unit_ids=bullets[::-1]),
+        ContainerOrder(container_id="skills", unit_ids=rows[::-1]),
+    ])
+    stats = plan_stats(value, CTX)
+    assert stats.ratio > 0.40 and stats.reworded_or_removed_units == 0
+    assert not any("editable units" in warning for warning in plan_warnings(value, CTX))
+
+
+def test_rewording_or_removing_most_units_triggers_the_change_warning():
+    bullets = [b for c in TEMPLATE.containers for b in c.bullets]
+    value = plan(edits=[remove(bullets[0].id)] + [rewrite(b.id, "Reworded bullet.") for b in bullets[1:]])
+    stats = plan_stats(value, CTX)
+    assert stats.reworded_or_removed_units == len(bullets)
+    assert stats.reworded_or_removed_ratio > 0.40
+    assert any("rewords or removes" in warning for warning in plan_warnings(value, CTX))
+    one_rewrite = plan(edits=[rewrite(bullets[0].id, "Reworded bullet.")])
+    assert not any("editable units" in warning for warning in plan_warnings(one_rewrite, CTX))
+
+
+def test_invalid_trim_order_ids_are_dropped_not_rejected():
+    first_bullet = TEMPLATE.containers[0].bullets[0].id
+    entry = next(iter(TEMPLATE.skill_entry_ids()))
+    value = plan(trim_order=["skills.r03", first_bullet, "summary", first_bullet, entry, "locked.education", "x" * 100])
+    cleaned, dropped = drop_invalid_trim_order(value, CTX)
+    assert cleaned.trim_order == [first_bullet, entry]
+    assert dropped == ["skills.r03", "summary", first_bullet, "locked.education", "x" * 60]
+    assert not any("trim_order" in violation.message for violation in check_plan(cleaned, CTX))
+    untouched = plan(trim_order=[first_bullet])
+    assert drop_invalid_trim_order(untouched, CTX) == (untouched, [])
 
 
 def test_integrity_rejects_removing_a_kept_bullet_but_allows_moving_or_rewriting_it():
@@ -346,3 +405,34 @@ def test_integrity_rejects_removing_a_kept_bullet_but_allows_moving_or_rewriting
         ])],
     )
     assert check_plan(moved, ctx) == []
+
+
+def test_typographic_punctuation_is_written_as_tex_ligatures():
+    """lualatex with T1 Type 1 fonts silently drops U+2013, so "2\u20133" printed as "23"."""
+    assert escape_latex("ran 2\u20133 informal sessions") == "ran 2--3 informal sessions"
+    assert escape_latex("A\u2014B \u201cquoted\u201d products\u2019 wait\u2026") == "A---B ``quoted'' products' wait\\ldots{}"
+    assert latex_plain_text(escape_latex("2\u20133 and 100\u2013200")) == "2\u20133 and 100\u2013200"
+
+
+def test_incomplete_orders_are_repaired_without_changing_text():
+    bullets = [b.id for b in TEMPLATE.container("role.example-corp").bullets]
+    removed = bullets[-1]
+    sloppy = plan(
+        edits=[remove(removed)],
+        orders=[ContainerOrder(container_id="role.example-corp", unit_ids=[bullets[1], removed, bullets[1], "role.nowhere.b01"])],
+    )
+    assert any("complete permutation" in v.message for v in check_plan(sloppy, CTX))
+    fixed, repaired = repair_orders(sloppy, CTX)
+    assert repaired == ["role.example-corp"]
+    expected = [bullets[1]] + [b for b in bullets[:-1] if b != bullets[1]]
+    assert fixed.orders[0].unit_ids == expected
+    assert not any("complete permutation" in v.message for v in check_plan(fixed, CTX))
+    assert fixed.edits == sloppy.edits
+    complete = plan(orders=[ContainerOrder(container_id="role.example-corp", unit_ids=bullets[::-1])])
+    assert repair_orders(complete, CTX) == (complete, [])
+
+
+def test_a_slash_compound_is_supported_when_every_part_is():
+    assert contains_term("Added SAST and SCA scanning to the pipeline", "SAST/SCA")
+    assert not contains_term("Added SAST scanning to the pipeline", "SAST/SCA")
+    assert contains_term("GitLab CI/CD gate", "CI/CD")
