@@ -984,7 +984,11 @@ def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_finger
         if not job.description:
             raise PersistenceError("The verified job description is unavailable for rating.")
         with st.spinner("Re-rating AI Fit…" if refresh else "Retrying AI Fit…"):
-            result = rate_job_with_manual_jd(client, user_id=user_id, cv_version_id=cv_version_id, candidate_profile_id=profile_id, job_id=job.id, jd_text=job.description, refresh=refresh)
+            result = rate_job_with_manual_jd(
+                client, user_id=user_id, cv_version_id=cv_version_id, candidate_profile_id=profile_id,
+                job_id=job.id, jd_text=job.description, refresh=refresh,
+                current_fit_score=job.fit_score if refresh else None,
+            )
     except ManualJDOperationError as exc:
         if job.fit_fingerprint:
             failed_fingerprints[job.id] = job.fit_fingerprint
@@ -1003,6 +1007,11 @@ def _retry_rating(job, client, user_id, cv_version_id, profile_id, failed_finger
         st.session_state.pop("busy_job_id", None)
     failed_fingerprints.pop(job.id, None)
     st.session_state["fit_failed_fingerprints"] = {str(key): value for key, value in failed_fingerprints.items()}
+    if result.get("unchanged"):
+        # Same score as the card shows: nothing was saved, so the card stays as it is.
+        st.session_state["rerate_flash"] = rerate_message(job.company, job.title, job.fit_score, int(result["fit_score"]))
+        _reload_app()
+        return
     _record_dashboard_lifecycle_override(
         user_id,
         job.id,

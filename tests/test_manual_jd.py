@@ -392,6 +392,43 @@ def test_rerate_skips_the_cache_and_replaces_the_saved_result():
     assert not any(write[0] == "POST" and write[1] == "/rest/v1/job_match_assessments" for write in client.writes)
 
 
+def test_rerate_with_the_same_score_saves_nothing():
+    client = FakeManualClient(cached={"id": 20, "fit_score": 58, "strengths": ["Old"], "gaps": ["Old"]})
+    ai = FakeAI(score=58)
+    result = rate_job_with_manual_jd(
+        client,
+        user_id="user-1",
+        cv_version_id=2,
+        candidate_profile_id=7,
+        job_id=8,
+        jd_text=VALID_JD,
+        ai_client=ai,
+        refresh=True,
+        current_fit_score=58,
+    )
+    assert ai.calls == 1
+    assert result["unchanged"] is True and result["fit_score"] == 58
+    assert not any("job_match_assessments" in path for _method, path, _payload in client.writes)
+
+
+def test_rerate_with_a_different_score_replaces_the_saved_result():
+    client = FakeManualClient(cached={"id": 20, "fit_score": 81, "strengths": ["Old"], "gaps": ["Old"]})
+    result = rate_job_with_manual_jd(
+        client,
+        user_id="user-1",
+        cv_version_id=2,
+        candidate_profile_id=7,
+        job_id=8,
+        jd_text=VALID_JD,
+        ai_client=FakeAI(score=58),
+        refresh=True,
+        current_fit_score=81,
+    )
+    assert "unchanged" not in result and result["fit_score"] == 58
+    method, path, payload = client.writes[-1]
+    assert method == "PATCH" and "id=eq.20" in path and payload["fit_score"] == 58
+
+
 def test_score_only_cache_hit_skips_ai_without_explanation_fields():
     client = FakeManualClient(cached={"id": 20, "fit_score": 81})
     ai = FakeAI()

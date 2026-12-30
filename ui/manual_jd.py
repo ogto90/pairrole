@@ -206,10 +206,13 @@ def rate_job_with_manual_jd(
     ai_client: Any | None = None,
     model: str = DEFAULT_MODEL,
     refresh: bool = False,
+    current_fit_score: int | None = None,
 ) -> dict[str, Any]:
     """Save a validated JD, then cache-hit or perform exactly one Fit call.
 
-    ``refresh`` (Re-rate) skips the cache and replaces the saved result.
+    ``refresh`` (Re-rate) skips the cache and replaces the saved result. When
+    the fresh score equals ``current_fit_score`` (the score the card shows),
+    nothing is saved and the result is marked ``unchanged``.
     """
 
     text = validate_manual_jd(jd_text)
@@ -491,6 +494,18 @@ def rate_job_with_manual_jd(
             client=evaluator,
             model=model,
         )
+        if refresh and current_fit_score is not None and output.fit_score == current_fit_score:
+            return {
+                "fit_assessment_id": None,
+                "fit_fingerprint": fingerprint,
+                "fit_score": output.fit_score,
+                "strengths": list(output.strengths),
+                "gaps": list(output.gaps),
+                "rated_at": None,
+                "cache_hit": False,
+                "created": False,
+                "unchanged": True,
+            }
         snapshot = {
             "title": job.title,
             "company": job.company,

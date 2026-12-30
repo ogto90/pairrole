@@ -45,10 +45,19 @@ class Phase0MigrationReviewTests(unittest.TestCase):
             "20261203120000_cv_tailoring_v5.sql",
             "20261203150000_duplicate_match_preserved_summaries.sql",
             "20261203190000_fit_rated_at.sql",
+            "20261230120000_fit_assessment_summary_revision.sql",
         ]
         self.assertEqual(actual, expected + later_migrations)
         versions = [name.split("_", 1)[0] for name in actual]
         self.assertEqual(versions, sorted(set(versions)))
+
+    def test_saved_fit_ratings_refresh_the_listing_summary(self):
+        migration = (MIGRATIONS / "20261230120000_fit_assessment_summary_revision.sql").read_text()
+        self.assertIn("create trigger dashboard_fit_assessment_revision", migration)
+        self.assertIn("on public.job_match_assessments", migration)
+        self.assertIn("update of fit_score, strengths, gaps, rated_at", migration)
+        self.assertIn("execute function public.bump_dashboard_job_revision()", migration)
+        self.assertNotRegex(migration, r"(?i)\b(drop\s+table|truncate|delete\s+from)\b")
 
     def test_approved_baseline_is_unchanged(self):
         baseline = MIGRATIONS / "20261006170000_cleanroom_baseline.sql"
