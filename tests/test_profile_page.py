@@ -5,7 +5,6 @@ import pytest
 
 import ui.profile as profile_ui
 from matching.candidate_profile import (
-    CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION,
     CandidateProfile,
     representative_profile,
 )
@@ -182,7 +181,9 @@ def test_success_activates_new_cv_profile_and_preserves_old_history():
 def _reusable_client(**row_updates):
     client = FakeProfileClient()
     client.profiles[0].update({
-        "schema_version": CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION, "parser_version": PARSER_VERSION, "model": "test",
+        # Real uploads store the schema version the parser reports ("1.0"),
+        # not the code's current schema constant.
+        "schema_version": "1.0", "parser_version": PARSER_VERSION, "model": "test",
         **row_updates,
     })
     return client
@@ -223,10 +224,9 @@ def test_comment_only_upload_reuses_the_active_profile_without_parsing():
         (VALID_TEX.replace(b"meaningful.", b"meaningful and new."), {}),
         (VALID_TEX, {"parser_version": "older"}),
         (VALID_TEX, {"model": "other-model"}),
-        (VALID_TEX, {"schema_version": "1.0"}),
         (VALID_TEX, {"profile_json": {"not": "a profile"}}),
     ],
-    ids=["visible-text-changed", "parser-version", "model", "schema-version", "invalid-profile"],
+    ids=["visible-text-changed", "parser-version", "model", "invalid-profile"],
 )
 def test_upload_parses_again_unless_the_old_profile_is_safe_to_reuse(data, row_updates):
     client = _reusable_client(**row_updates)
