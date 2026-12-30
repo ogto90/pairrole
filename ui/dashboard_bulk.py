@@ -149,6 +149,7 @@ def rate_jobs(
                     job_id=job.id,
                     jd_text=job.description or "",
                     refresh=job.fit_score is not None,
+                    current_fit_score=job.fit_score,
                 )
             except (ManualJDOperationError, ManualJDValidationError, PersistenceError) as exc:
                 if job.fit_fingerprint:
@@ -178,6 +179,11 @@ def _run_bulk_rating_task(
     score_changes: list[tuple[str, str, int | None, int]] = []
 
     def record(job: DashboardJob, result: dict[str, Any]) -> None:
+        if job.fit_score is not None:
+            score_changes.append((job.company, job.title, job.fit_score, int(result["fit_score"])))
+        if result.get("unchanged"):
+            # Same score as the card shows: nothing was saved, so the card stays as it is.
+            return
         fit_results[job.id] = {
             "fit_fingerprint": result.get("fit_fingerprint") or job.fit_fingerprint,
             "_expected_fit_fingerprint": job.fit_fingerprint,
@@ -188,8 +194,6 @@ def _run_bulk_rating_task(
             "fit_gaps": tuple(result.get("gaps", [])),
             "fit_rated_at": result.get("rated_at"),
         }
-        if job.fit_score is not None:
-            score_changes.append((job.company, job.title, job.fit_score, int(result["fit_score"])))
 
     completed, cache_hits, failed = rate_jobs(
         jobs,
