@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 import streamlit as st
 from pydantic import ValidationError
 
-from matching.candidate_profile import CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION, CandidateProfile
+from matching.candidate_profile import CandidateProfile
 from matching.candidate_profile_persistence import (
     PARSER_VERSION,
     PersistenceError,
@@ -337,6 +337,11 @@ def _reusable_profile(
     comments (guardrails, private notes) would give it identical input. Parsing
     again is not repeatable and makes every Fit rating look old. Anything that
     cannot be checked falls back to parsing.
+
+    The row's schema_version is not compared with the code's current schema
+    constant: uploads store the version the parser reports, which differs from
+    it, so that check rejected every real profile. Loading the stored profile
+    under the current model (extra fields forbidden) checks compatibility.
     """
     if old_cv is None or old_profile_id is None:
         return None
@@ -349,7 +354,6 @@ def _reusable_profile(
     row = next((r for r in client.list_profiles(user_id, int(old_cv["id"])) if int(r["id"]) == old_profile_id), None)
     if (
         row is None
-        or row.get("schema_version") != CURRENT_CANDIDATE_PROFILE_SCHEMA_VERSION
         or row.get("parser_version") != PARSER_VERSION
         or row.get("model") != model
     ):
