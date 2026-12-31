@@ -874,9 +874,9 @@ mypy-extensions==1.2.0 \
     # via
     #   librt
     #   mypy
-narwhals==2.29.0 \
-    --hash=sha256:1c69b3dc30240f6e848c5a673cafc86affa44184ecce721e25b7194663ad10dc \
-    --hash=sha256:eb19c877d9a705300bcc9414499a07b32a52db703369414e57e474ca5fc63c42
+narwhals==2.31.0 \
+    --hash=sha256:0c24d825592f8dee23e9fc869d7a129456481f6e7708def3091d04f68efafde6 \
+    --hash=sha256:f41ade477d3e252841b2dc89b6085933f598560859fc32413f8b0dab636a8aec
     # via altair
 numpy==2.5.5 \
     --hash=sha256:08f1b9abf1707fa89c125aaa17e78389c063fb20ce37a141b47821e996f4a1db \
