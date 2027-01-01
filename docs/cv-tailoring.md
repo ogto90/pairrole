@@ -25,62 +25,62 @@ A base CV can be tailored only if it follows this contract. Other CVs still work
 
 Units get deterministic ids: `headline.1`, `summary`, `role.<employer-slug>.b01`, `project.<name-slug>.b01`, `skills.r01` (entries `skills.r01.e01` for trimming), and `locked.*` for everything else. A second role at the same employer gets the suffix `-2`.
 
-## Guardrails
+## Tailoring rules
 
-The owner's tailoring rules live in a LaTeX comment block in the base CV, written as TOML. PairRole parses it deterministically, never with a model. The example below is synthetic:
+The owner's tailoring rules are written as TOML in **Profile → CV tailoring rules** and stored in PairRole (`tailoring_rules`, one set per user), not in the CV file. They apply to whichever base CV is active, so a CV with no instructions in it can be uploaded and tailored. PairRole parses the rules deterministically, never with a model. The example below is synthetic:
 
-```latex
-% >>> pairrole-tailoring-guardrails v1
-% version = 1
-% spelling = "en-US"          # or "en-GB"
-% page_limit = 1              # 1–4
-% editable_headline_lines = [2]
-% locked_text = ["First security hire at Example Corp."]
-% max_role_bullets = 5        # optional: most bullets any role shows
-% keep_bullets = ["Introduced SAST and SCA"]  # optional: each matches exactly one bullet, never removed
-%
-% [[bullet_limit]]            # optional: overrides max_role_bullets for one role or project
-% role = "Example Corp"
-% max_bullets = 8
-%
-% [[do_not_claim]]
-% id = "people-management"
-% claim = "People management or direct reports."
-% patterns = ['(?i)\bdirect reports?\b', '(?i)\b(led|managed) (a|the) team\b']
-% except_sections = []
-%
-% [[fact]]                    # evidence the model may cite; need not appear in the CV
-% id = "f-scope"
-% role = "Example Corp"
-% text = "The scanning covers three teams with about 20 engineers."
-%
-% [[bank]]                    # confirmed bullets left out of the base CV
-% id = "b-iam"
-% role = "Example Corp"       # must match exactly one role employer or project name
-% text = "Managed MFA and access reviews on owned security platforms."
-%
-% [[alt_headline]]
-% id = "ah-product"
-% use_when = "Product security roles"
-% lines = ["SECURITY ENGINEER | PRODUCT SECURITY", "THREAT MODELING | SECURE SDLC"]
-%
-% [[alt_summary]]
-% id = "as-vuln"
-% use_when = "Vulnerability management roles"
-% text = "… First security hire at Example Corp."
-% <<< pairrole-tailoring-guardrails
+```toml
+version = 1
+spelling = "en-US"          # or "en-GB"
+page_limit = 1              # 1–4
+editable_headline_lines = [2]
+locked_text = ["First security hire at Example Corp."]
+max_role_bullets = 5        # optional: most bullets any role shows
+keep_bullets = ["Introduced SAST and SCA"]  # optional: each matches exactly one bullet, never removed
+
+[[bullet_limit]]            # optional: overrides max_role_bullets for one role or project
+role = "Example Corp"
+max_bullets = 8
+
+[[do_not_claim]]
+id = "people-management"
+claim = "People management or direct reports."
+patterns = ['(?i)\bdirect reports?\b', '(?i)\b(led|managed) (a|the) team\b']
+except_sections = []
+
+[[fact]]                    # evidence the model may cite; need not appear in the CV
+id = "f-scope"
+role = "Example Corp"
+text = "The scanning covers three teams with about 20 engineers."
+
+[[bank]]                    # confirmed bullets left out of the base CV
+id = "b-iam"
+role = "Example Corp"       # must match exactly one role employer or project name
+text = "Managed MFA and access reviews on owned security platforms."
+
+[[alt_headline]]
+id = "ah-product"
+use_when = "Product security roles"
+lines = ["SECURITY ENGINEER | PRODUCT SECURITY", "THREAT MODELING | SECURE SDLC"]
+
+[[alt_summary]]
+id = "as-vuln"
+use_when = "Vulnerability management roles"
+text = "… First security hire at Example Corp."
 ```
 
-- **Validation.** Unknown keys, TOML errors, duplicate ids, regexes that do not compile, a bank or `bullet_limit` `role` that matches no container, a `keep_bullets` entry that does not match exactly one bullet, more kept bullets in a container than its limit, a `locked_text` entry missing from the CV, and a `do_not_claim` pattern that already matches the CV all reject the upload with a clear message.
-- **Trust.** The CV file is untrusted. After upload, Profile shows every rule. Tailoring stays disabled until the owner clicks **Confirm guardrails**. The confirmed JSON, its SHA-256 and the confirmation time are stored with the base CV version. A new upload with an identical block keeps the confirmation; any change resets it.
+- **Validation on save.** Unknown keys, TOML errors, duplicate ids, values out of range and regexes that do not compile stop the save and list every problem; the previous rules stay in place. Leaving the editor empty and saving removes all rules.
+- **Rules that do not fit the active CV are skipped, not fatal.** Rules outlive any one CV, so a bank bullet or `bullet_limit` whose `role` matches no single role or project, a `keep_bullets` entry that does not match exactly one bullet (or would keep more than the container's limit), an `editable_headline_lines` number the CV does not have, a `locked_text` entry missing from the CV, an `except_sections` name the CV does not have, and a `do_not_claim` the CV already states are left out for that CV. Profile lists every skipped rule under the rules, and each tailored CV records the rules it used and the ones it skipped (Checks tab).
+- **Trust.** Only the owner can write the rules, in the app, so saving them is the confirmation. Each tailored CV stores the rules it was generated with; the rules' SHA-256 is part of the tailoring cache identity, so editing them never reuses an older CV.
+- **Rules left in a CV file.** Base CVs used to carry the same TOML in a `% >>> pairrole-tailoring-guardrails v1` comment block. Tailoring ignores that block now. When the active CV still has one, Profile offers **Import rules from the CV file**; then remove the block from the file and upload it again. CVs tailored before the move are still explained with the block from their base CV.
 - **Comment-only uploads.** The CV parser never sees comments. When a new upload's text, with comments removed, matches the active CV's and the active profile came from the same parser version, model and schema, the profile is copied to the new CV version instead of being parsed again. Parsing is not repeatable, so a fresh parse would change the profile slightly and mark every Fit rating as old. Any visible change, or anything that cannot be checked, parses as usual.
-- **Approved summaries.** When the block has `[[alt_summary]]` entries, the summary is locked for the model: it sets `alt_summary_id` to the entry whose `use_when` fits the job best. A plan that keeps the base summary gets one retry asking it to choose; if the retry breaks a guard, the first plan is used. It never writes a summary of its own, because a free rewrite is where unsupported claims got in. Approved text is used verbatim and skips the text guards, so write each entry with the locked text and at about the base summary's length.
-- **No block.** Tailoring runs with defaults: no locked text, no do-not-claim rules, no bank or facts, no spelling rule, and the base CV's compiled page count as the page limit.
-- **Privacy.** Every full-line comment, including this block, and the text of every trailing comment is removed before the CV reaches the CV parser or the tailoring model, and before the tailored `.tex` is written. The model receives guardrails only in its own `<guardrails>` input, without the regexes.
+- **Approved summaries.** When the rules have `[[alt_summary]]` entries, the summary is locked for the model: it sets `alt_summary_id` to the entry whose `use_when` fits the job best. A plan that keeps the base summary gets one retry asking it to choose; if the retry breaks a guard, the first plan is used. It never writes a summary of its own, because a free rewrite is where unsupported claims got in. Approved text is used verbatim and skips the text guards, so write each entry with the locked text and at about the base summary's length.
+- **No rules.** Tailoring runs with defaults: no locked text, no do-not-claim rules, no bank or facts, no spelling rule, and the base CV's compiled page count as the page limit.
+- **Privacy.** Every full-line comment and the text of every trailing comment is removed before the CV reaches the CV parser or the tailoring model, and before the tailored `.tex` is written. The model receives the rules only in its own `<guardrails>` input, without the regexes.
 
 ## Pipeline
 
-1. Parse the comment-stripped base CV into units, and load the confirmed guardrails.
+1. Parse the comment-stripped base CV into units, load the owner's saved rules, and drop the ones this CV cannot use.
 2. Send one request with `<cv_units>`, `<facts>`, `<bullet_bank>`, `<guardrails>`, `<candidate_profile>` and `<job>` (title and description only). The system prompt (`TAILORING_PLAN_PROMPT`) is profession-neutral; candidate-specific rules come only from guardrails.
 3. Drop any `trim_order` ids the plan may not name (anything but bullets, inserted bank bullets and skill entries `skills.rNN.eNN`) and repeated ids. `trim_order` only ranks removal candidates, so this changes no text; the dropped ids are reported as `ignored_trim_order`. Then check the plan with guards G1–G10, render it, and check the rendered document.
 4. If any guard fails, retry once. The retry sends the rejected plan and the violation list (rule, unit id, short message; never job-description text). A second failure saves nothing and writes private diagnostics.

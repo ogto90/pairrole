@@ -30,17 +30,13 @@ from .cv_template import (
 from .holistic_matcher import CandidateProjection, VerifiedJob, project_candidate
 from .latex_sandbox import sandbox_command
 from .tailored_cv_expiration import artifacts_available
-from .tailoring_guardrails import (
-    GuardrailsError,
-    TailoringGuardrails,
-    check_guardrails_against_template,
-    parse_guardrails,
-)
+from .tailoring_guardrails import GuardrailsError, TailoringGuardrails, applicable_guardrails
 from .tailoring_plan import build_model_input, plan_schema_sha256
 from .tailoring_render import RENDERER_VERSION
+from .tailoring_rules import load_tailoring_rules
 
-# The plan prompt, plan schema, renderer, template contract and confirmed
-# guardrails are all part of the tailoring cache identity (see
+# The plan prompt, plan schema, renderer, template contract and applied
+# tailoring rules are all part of the tailoring cache identity (see
 # tailoring_fingerprint), so v4 artifacts are never reused as v5 results.
 TAILORED_CV_VERSION = "tailored_cv_v5"
 TAILORED_CV_MODEL = "gpt-6-luna"
@@ -545,25 +541,15 @@ def tailoring_request_error(exc: Exception) -> str:
     return "The tailoring AI request failed. Please retry; if it persists, contact the application maintainer."
 
 
-def _base_guardrails_state(client: SupabaseRestClient, *, user_id: str, cv_version_id: int) -> dict[str, Any]:
-    from urllib.parse import urlencode
-
-    params = {
-        "select": "id,user_id,tailoring_guardrails_sha256,tailoring_guardrails_confirmed_at",
-        "id": f"eq.{cv_version_id}",
-        "user_id": f"eq.{user_id}",
-        "is_base": "eq.true",
-    }
-    rows = client.get_json(f"/rest/v1/cv_versions?{urlencode(params)}")
-    if not isinstance(rows, list) or len(rows) != 1 or str(rows[0].get("user_id")) != user_id:
-        raise PersistenceError("Supabase returned invalid base CV guardrails data.")
-    return rows[0]
-
-
 def load_tailoring_template(
-    client: SupabaseRestClient, *, user_id: str, cv_version_id: int, base_source: str,
-) -> tuple[CVTemplate, TailoringGuardrails]:
-    """Parse the base CV and return its confirmed guardrails, or fail safely."""
+    client: SupabaseRestClient, *, user_id: str, base_source: str,
+) -> tuple[CVTemplate, TailoringGuardrails, list[str]]:
+    """Parse the base CV and apply the owner's saved rules to it.
+
+    Returns the template, the rules this CV can use, and a note for every rule
+    that was skipped because it does not fit this CV. A CV without saved rules
+    tailors with defaults.
+    """
 
     try:
         template = parse_cv_template(strip_latex_comments(base_source))
@@ -572,19 +558,14 @@ def load_tailoring_template(
             "The active base CV does not follow the PairRole CV template, so it cannot be tailored: "
             + "; ".join(exc.problems)
         ) from exc
+    saved = load_tailoring_rules(client, user_id=user_id)
+    if saved is None:
+        return template, TailoringGuardrails.defaults(), []
     try:
-        parsed = parse_guardrails(base_source)
+        guardrails, skipped = applicable_guardrails(saved.guardrails, template)
     except GuardrailsError as exc:
         raise TailoredCVError(str(exc)) from exc
-    if parsed is None:
-        return template, TailoringGuardrails.defaults()
-    state = _base_guardrails_state(client, user_id=user_id, cv_version_id=cv_version_id)
-    if state.get("tailoring_guardrails_sha256") != parsed.sha256() or not state.get("tailoring_guardrails_confirmed_at"):
-        raise TailoredCVError("Confirm the tailoring guardrails in Profile before generating a tailored CV.")
-    problems = check_guardrails_against_template(parsed, template)
-    if problems:
-        raise TailoredCVError("The tailoring guardrails do not match the base CV: " + "; ".join(problems))
-    return template, parsed
+    return template, guardrails, skipped
 
 
 def _tailored_rows(
@@ -644,7 +625,7 @@ def generate_or_reuse_tailored_cv(
         base_source = base_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise TailoredCVError("The active base CV is not valid UTF-8 LaTeX.") from exc
-    template, guardrails = load_tailoring_template(client, user_id=user_id, cv_version_id=base.id, base_source=base_source)
+    template, guardrails, skipped_rules = load_tailoring_template(client, user_id=user_id, base_source=base_source)
     job = VerifiedJob(
         title=title,
         company=company,
@@ -748,7 +729,9 @@ def generate_or_reuse_tailored_cv(
                 "tex_file_path": tex_path,
                 "pdf_file_path": pdf_path,
                 "tailoring_plan": result.plan.model_dump(mode="json"),
-                "tailoring_report": result.report,
+                # The rules as applied, so the review can explain this CV later
+                # even after the owner edits them.
+                "tailoring_report": {**result.report, "rules": guardrails.model_dump(mode="json"), "skipped_rules": skipped_rules},
                 "tailoring_coverage": [entry.model_dump(mode="json") for entry in result.plan.coverage],
             },
             prefer="return=representation",

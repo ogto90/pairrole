@@ -15,6 +15,8 @@ from matching.cv_parser import parse_candidate_profile
 from matching.domains.cybersecurity import CYBERSECURITY_DOMAIN
 from matching.search_profile import SearchProfile
 from matching.tailored_cv import TailoredCVError, compile_latex
+from matching.tailoring_guardrails import GuardrailsError
+from matching.tailoring_rules import load_tailoring_rules, save_tailoring_rules
 from ui.css import inject_css
 
 from .errors import user_facing_error
@@ -23,13 +25,12 @@ from .profile_data import (
     EMPLOYMENT_TYPES,
     SENIORITY,
     base_cv_source_filename,
-    confirm_tailoring_guardrails,
     load_profile_context,
     parse_line_values,
+    rules_review,
     save_and_parse_base_cv,
     save_job_preferences,
     search_profile_model,
-    tailoring_review,
     validate_latex_upload,
 )
 
@@ -102,19 +103,67 @@ def _candidate_preview(profile: CandidateProfile | None) -> None:
         st.write(", ".join(preview["certifications"]) or "None recorded")
 
 
-def _render_tailoring_guardrails(client: SupabaseRestClient, user_id: str, cv: dict) -> None:
-    """Review panel for the base CV's tailoring guardrails, with Confirm."""
+_RULES_PLACEHOLDER = """version = 1
+spelling = "en-US"
+page_limit = 2
+max_role_bullets = 5
+locked_text = ["A sentence that must stay exactly as written."]
 
-    st.markdown("**CV tailoring**")
-    key = f"profile_tailoring_review_{cv['id']}"
-    if key not in st.session_state:
+[[do_not_claim]]
+id = "no-team-lead"
+claim = "Never call the candidate a team lead."
+patterns = ["(?i)team lead"]
+
+[[fact]]
+id = "f-example"
+text = "A true detail the CV does not show yet."
+
+[[alt_summary]]
+id = "s-example"
+use_when = "Roles this summary fits best"
+text = "An approved summary, used word for word."
+"""
+_RULES_STATE = "profile_tailoring_rules"
+
+
+def _save_rules(client: SupabaseRestClient, user_id: str, toml: str) -> bool:
+    """Store the rules, or show every problem and keep the old ones."""
+
+    try:
+        save_tailoring_rules(client, user_id=user_id, toml=toml)
+    except GuardrailsError as exc:
+        st.error("The rules were not saved:")
+        for problem in exc.problems:
+            st.markdown(f"- {problem}")
+        return False
+    except (ValueError, PersistenceError) as exc:
+        st.error(f"The rules were not saved: {exc}")
+        return False
+    st.session_state.pop(_RULES_STATE, None)
+    return True
+
+
+def _render_tailoring_rules(client: SupabaseRestClient, user_id: str, cv: dict) -> None:
+    """The owner's tailoring rules, stored in PairRole and checked against the active CV."""
+
+    st.markdown("**CV tailoring rules**")
+    st.caption(
+        "Rules apply to whichever base CV is active and are stored in PairRole, not in the CV file. "
+        "Rules that do not fit the active CV are skipped and listed here."
+    )
+    state = st.session_state.get(_RULES_STATE)
+    if state is None or state.get("cv_id") != cv["id"]:
         try:
             source = client.download_storage_object(cv["storage_bucket"], cv["file_path"]).decode("utf-8")
+            saved = load_tailoring_rules(client, user_id=user_id)
         except (PersistenceError, UnicodeDecodeError) as exc:
-            st.error(f"The CV could not be checked for tailoring: {exc}")
+            st.error(f"The tailoring rules could not be loaded: {exc}")
             return
-        st.session_state[key] = tailoring_review(source, cv)
-    review = st.session_state[key]
+        state = {"cv_id": cv["id"], "saved": saved, "review": rules_review(source, saved)}
+        st.session_state[_RULES_STATE] = state
+    saved, review = state["saved"], state["review"]
+    guardrails = review["guardrails"]
+
     if review["contract_problems"]:
         st.error(
             "This CV cannot be tailored because it does not follow the PairRole CV template. "
@@ -122,63 +171,68 @@ def _render_tailoring_guardrails(client: SupabaseRestClient, user_id: str, cv: d
         )
         for problem in review["contract_problems"]:
             st.markdown(f"- {problem}")
-        return
-    for problem in review["problems"]:
-        st.error(problem)
-    guardrails = review["guardrails"]
+    legacy = review["legacy_block"]
+    if legacy is not None:
+        if saved is not None and saved.toml.strip() == legacy.strip():
+            st.info("The CV file still contains the rules block you imported. Tailoring ignores it; remove it from the file and upload the CV again.")
+        else:
+            st.warning(
+                "The CV file contains a tailoring rules block in its comments. Tailoring ignores it. "
+                "Import it to use these rules"
+                + (", replacing the rules saved now" if saved is not None else "")
+                + ", then remove it from the file and upload the CV again."
+            )
+            if st.button("Import rules from the CV file", key=f"import_rules_{cv['id']}") and _save_rules(client, user_id, legacy):
+                st.rerun(scope="app")
     if guardrails is None:
         st.info(
-            "No tailoring guardrails in this CV. Tailoring runs with defaults: no locked text, no do-not-claim "
-            "rules, no bullet bank, the current page count as the page limit, and no spelling rule."
+            "No tailoring rules saved. Tailoring runs with defaults: no locked text, no do-not-claim rules, "
+            "no facts or bullet bank, the current page count as the page limit, and no spelling rule."
         )
-        return
-    counts = review["counts"]
-    st.caption(
-        f"Page limit {guardrails.page_limit} · spelling {guardrails.spelling} · "
-        + " · ".join(f"{value} {name if value == 1 else name + 's'}" for name, value in counts.items())
-    )
-    with st.expander("Review tailoring guardrails", expanded=not review["confirmed"]):
-        if guardrails.editable_headline_lines:
-            st.markdown("**Editable headline lines:** " + ", ".join(str(line) for line in guardrails.editable_headline_lines))
-        limits = [f"{item.role}: {item.max_bullets}" for item in guardrails.bullet_limit]
-        if guardrails.max_role_bullets is not None:
-            limits.insert(0, f"every role: {guardrails.max_role_bullets}")
-        if limits:
-            st.markdown("**Most bullets shown:** " + " · ".join(limits))
-        sections = (
-            ("Locked text (kept exactly)", [f"“{text}”" for text in guardrails.locked_text]),
-            ("Never claim", [f"{item.claim} ({item.id})" + (f" — allowed in {', '.join(item.except_sections)}" if item.except_sections else "") for item in guardrails.do_not_claim]),
-            ("Facts", [f"{item.text} ({item.id}{', ' + item.role if item.role else ''})" for item in guardrails.fact]),
-            ("Bullet bank", [f"{item.text} ({item.id}, {item.role})" for item in guardrails.bank]),
-            ("Always kept bullets", [f"“{text}”" for text in guardrails.keep_bullets]),
-            ("Alternative headlines", [f"{' / '.join(item.lines)} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_headline]),
-            ("Alternative summaries", [f"{item.text} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_summary]),
+    else:
+        counts = review["counts"]
+        st.caption(
+            f"Page limit {guardrails.page_limit or 'from the CV'} · spelling {guardrails.spelling or 'not set'} · "
+            + " · ".join(f"{value} {name if value == 1 else name + 's'}" for name, value in counts.items())
         )
-        for title, items in sections:
-            if items:
-                st.markdown(f"**{title}**")
-                for item in items:
-                    st.text(f"• {item}")
+        if review["skipped"]:
+            st.warning("Skipped for this CV:\n" + "\n".join(f"- {note}" for note in review["skipped"]))
         for warning in review["warnings"]:
             st.warning(warning)
-    if review["confirmed"]:
-        st.success(f"Guardrails confirmed {str(cv.get('tailoring_guardrails_confirmed_at'))[:10]}. Tailoring is enabled.")
-        return
-    if review["problems"]:
-        return
-    st.warning("Tailoring is disabled until you confirm these guardrails.")
-    if st.button("Confirm guardrails", type="primary", key=f"confirm_guardrails_{cv['id']}"):
-        try:
-            confirm_tailoring_guardrails(client, user_id=user_id, cv_version_id=int(cv["id"]), sha256=review["sha256"])
-        except PersistenceError as exc:
-            st.error(str(exc))
-            return
-        from ui.dashboard_cv import tailoring_readiness
-
-        tailoring_readiness.clear()
-        st.session_state.pop(key, None)
-        # The panel's own "Guardrails confirmed" status is the confirmation.
-        st.rerun(scope="fragment")
+        with st.expander("Review tailoring rules"):
+            if guardrails.editable_headline_lines:
+                st.markdown("**Editable headline lines:** " + ", ".join(str(line) for line in guardrails.editable_headline_lines))
+            limits = [f"{item.role}: {item.max_bullets}" for item in guardrails.bullet_limit]
+            if guardrails.max_role_bullets is not None:
+                limits.insert(0, f"every role: {guardrails.max_role_bullets}")
+            if limits:
+                st.markdown("**Most bullets shown:** " + " · ".join(limits))
+            sections = (
+                ("Locked text (kept exactly)", [f"“{text}”" for text in guardrails.locked_text]),
+                ("Never claim", [f"{item.claim} ({item.id})" + (f" — allowed in {', '.join(item.except_sections)}" if item.except_sections else "") for item in guardrails.do_not_claim]),
+                ("Facts", [f"{item.text} ({item.id}{', ' + item.role if item.role else ''})" for item in guardrails.fact]),
+                ("Bullet bank", [f"{item.text} ({item.id}, {item.role})" for item in guardrails.bank]),
+                ("Always kept bullets", [f"“{text}”" for text in guardrails.keep_bullets]),
+                ("Alternative headlines", [f"{' / '.join(item.lines)} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_headline]),
+                ("Alternative summaries", [f"{item.text} — use when: {item.use_when} ({item.id})" for item in guardrails.alt_summary]),
+            )
+            for title, items in sections:
+                if items:
+                    st.markdown(f"**{title}**")
+                    for item in items:
+                        st.text(f"• {item}")
+    with st.expander("Edit tailoring rules", expanded=guardrails is None and legacy is None):
+        st.caption("TOML; the format is described in docs/cv-tailoring.md. Leave it empty and save to remove all rules.")
+        text = st.text_area(
+            "Tailoring rules", value=saved.toml if saved else "", height=420,
+            placeholder=_RULES_PLACEHOLDER, key=f"tailoring_rules_text_{saved.updated_at if saved else 'none'}",
+            label_visibility="collapsed",
+        )
+        if st.button("Save rules", type="primary", key="save_tailoring_rules") and _save_rules(client, user_id, text):
+            st.session_state["profile_rules_flash"] = "Tailoring rules saved" if text.strip() else "Tailoring rules removed"
+            st.rerun(scope="app")
+    if flash := st.session_state.pop("profile_rules_flash", None):
+        st.success(flash)
 
 
 def _render_cv_replacement(client: SupabaseRestClient, user_id: str, cv: dict | None, page_key: tuple | None) -> None:
@@ -389,7 +443,7 @@ def render_profile(client: SupabaseRestClient, *, user_id: str, page_key: tuple 
                         st.code(source.decode("utf-8", errors="replace"), language="latex")
                     except PersistenceError as exc:
                         st.error(f"Current CV source could not be loaded: {exc}")
-            _render_tailoring_guardrails(client, user_id, cv)
+            _render_tailoring_rules(client, user_id, cv)
         else:
             st.info("No base CV uploaded.")
 

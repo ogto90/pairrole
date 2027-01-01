@@ -1,4 +1,4 @@
-"""Base-CV upload stores guardrails; the owner confirms them (synthetic data only)."""
+"""Tailoring rules live on Profile, not in the CV file (synthetic data only)."""
 
 from pathlib import Path
 
@@ -7,12 +7,13 @@ import pytest
 from matching.candidate_profile import representative_profile
 from matching.candidate_profile_persistence import PersistenceError
 from matching.cv_template import TEMPLATE_CONTRACT_VERSION
-from matching.tailoring_guardrails import parse_guardrails
+from matching.tailoring_guardrails import GuardrailsError, extract_guardrails_block, parse_guardrails
+from matching.tailoring_rules import MAX_RULES_CHARS, load_tailoring_rules, save_tailoring_rules
 from tests.test_profile_page import VALID_TEX, FakeProfileClient
-from ui.profile_data import confirm_tailoring_guardrails, save_and_parse_base_cv, tailoring_setup
+from ui.profile_data import save_and_parse_base_cv, tailoring_setup
 
 TEMPLATE_CV = (Path(__file__).parent / "fixtures" / "cv_template_v1.tex").read_text(encoding="utf-8")
-SHA = parse_guardrails(TEMPLATE_CV).sha256()
+RULES_TOML = extract_guardrails_block(TEMPLATE_CV) or ""
 
 
 def parse(source, cv_id):
@@ -25,68 +26,68 @@ def upload(client, data: bytes):
     return client.cvs[-1]
 
 
-def test_setup_reports_guardrails_and_contract():
-    setup = tailoring_setup(TEMPLATE_CV)
-    assert setup["guardrails"].sha256() == SHA
-    assert setup["contract"] == TEMPLATE_CONTRACT_VERSION and setup["contract_problems"] == []
-    legacy = tailoring_setup(VALID_TEX.decode())
-    assert legacy["guardrails"] is None and legacy["contract"] is None
-    assert legacy["contract_problems"]
+def test_setup_reports_only_the_template_contract():
+    assert tailoring_setup(TEMPLATE_CV) == {"contract": TEMPLATE_CONTRACT_VERSION, "contract_problems": []}
+    plain = tailoring_setup(VALID_TEX.decode())
+    assert plain["contract"] is None and plain["contract_problems"]
 
 
-@pytest.mark.parametrize(("change", "message"), [
-    (("% page_limit = 1", "% page_limit = ["), "TOML syntax error"),
-    (('% role = "Lab Scanner"', '% role = "Nowhere"'), "do not match this CV"),
+@pytest.mark.parametrize("data", [
+    TEMPLATE_CV,
+    TEMPLATE_CV.replace("% page_limit = 1", "% page_limit = ["),  # a broken block no longer matters
+    TEMPLATE_CV.replace('% role = "Lab Scanner"', '% role = "Nowhere"'),
 ])
-def test_malformed_or_mismatched_guardrails_reject_the_upload(change, message):
+def test_upload_ignores_rules_in_the_cv_file(data):
     client = FakeProfileClient()
-    with pytest.raises(ValueError, match=message):
-        upload(client, TEMPLATE_CV.replace(*change).encode())
-    assert len(client.cvs) == 1  # nothing was stored
-
-
-def test_upload_stores_unconfirmed_guardrails():
-    row = upload(FakeProfileClient(), TEMPLATE_CV.encode())
-    assert row["tailoring_guardrails_sha256"] == SHA
-    assert row["tailoring_guardrails"]["page_limit"] == 1
-    assert row["tailoring_guardrails_confirmed_at"] is None
+    row = upload(client, data.encode())
     assert row["cv_template_contract"] == TEMPLATE_CONTRACT_VERSION
+    assert not row.get("tailoring_guardrails") and not row.get("tailoring_guardrails_sha256")
+    assert client.rules_rows == []
 
 
-def test_reupload_keeps_confirmation_only_for_identical_guardrails():
+def test_rules_are_saved_as_typed_and_read_back():
     client = FakeProfileClient()
-    client.cvs[0].update({"tailoring_guardrails_sha256": SHA, "tailoring_guardrails_confirmed_at": "2026-12-01T00:00:00Z"})
-    same = upload(client, TEMPLATE_CV.replace("Example City", "Sample Town").encode())
-    assert same["tailoring_guardrails_confirmed_at"] == "2026-12-01T00:00:00Z"
-    changed = upload(client, TEMPLATE_CV.replace("% page_limit = 1", "% page_limit = 2").encode())
-    assert changed["tailoring_guardrails_confirmed_at"] is None
+    saved = save_tailoring_rules(client, user_id="user-a", toml=RULES_TOML)
+    assert saved is not None and saved.guardrails == parse_guardrails(TEMPLATE_CV)
+    [row] = client.rules_rows
+    assert row["user_id"] == "user-a" and row["rules_toml"] == RULES_TOML
+    assert row["rules_sha256"] == saved.guardrails.sha256()
+    loaded = load_tailoring_rules(client, user_id="user-a")
+    assert loaded is not None and loaded.toml == RULES_TOML and loaded.guardrails == saved.guardrails
+    assert load_tailoring_rules(client, user_id="user-b") is None
 
 
-def test_cv_without_a_block_stores_no_guardrails():
-    row = upload(FakeProfileClient(), VALID_TEX)
-    assert row["tailoring_guardrails"] is None and row["tailoring_guardrails_sha256"] is None
-    assert row["cv_template_contract"] is None
+def test_saving_again_replaces_and_blank_text_removes_the_rules():
+    client = FakeProfileClient()
+    save_tailoring_rules(client, user_id="user-a", toml=RULES_TOML)
+    save_tailoring_rules(client, user_id="user-a", toml="version = 1\nspelling = \"en-GB\"\npage_limit = 2\n")
+    [row] = client.rules_rows
+    assert row["rules"]["spelling"] == "en-GB"
+    assert save_tailoring_rules(client, user_id="user-a", toml="  \n") is None
+    assert client.rules_rows == []
 
 
-class ConfirmClient:
-    def __init__(self, rows):
-        self.rows = rows
-        self.requests = []
+@pytest.mark.parametrize(("toml", "problem"), [
+    ("version = 1\npage_limit = [", "TOML syntax error"),
+    ("version = 1\nspelling = \"en-US\"\npage_limit = 9\n", "page_limit"),
+    ("version = 1\nspelling = \"en-US\"\npage_limit = 1\nsurprise = true\n", "unknown key surprise"),
+])
+def test_invalid_rules_are_not_saved(toml, problem):
+    client = FakeProfileClient()
+    with pytest.raises(GuardrailsError) as raised:
+        save_tailoring_rules(client, user_id="user-a", toml=toml)
+    assert any(problem in item for item in raised.value.problems)
+    assert client.rules_rows == []
 
-    def json_request(self, method, path, payload=None, *, prefer=None):
-        self.requests.append((method, path, payload))
-        return [row for row in self.rows if f"tailoring_guardrails_sha256=eq.{row['tailoring_guardrails_sha256']}" in path]
+
+def test_overlong_rules_are_refused():
+    with pytest.raises(ValueError, match="longer than"):
+        save_tailoring_rules(FakeProfileClient(), user_id="user-a", toml="#" * (MAX_RULES_CHARS + 1))
 
 
-def test_confirmation_targets_exactly_the_reviewed_hash():
-    client = ConfirmClient([{"id": 2, "user_id": "user-a", "tailoring_guardrails_sha256": SHA}])
-    confirm_tailoring_guardrails(client, user_id="user-a", cv_version_id=2, sha256=SHA)
-    method, path, payload = client.requests[0]
-    assert method == "PATCH"
-    assert "id=eq.2" in path and "user_id=eq.user-a" in path and "is_base=eq.true" in path
-    assert f"tailoring_guardrails_sha256=eq.{SHA}" in path
-    assert set(payload) == {"tailoring_guardrails_confirmed_at"}
-    with pytest.raises(PersistenceError, match="changed or could not be confirmed"):
-        confirm_tailoring_guardrails(client, user_id="user-a", cv_version_id=2, sha256="0" * 64)
-    with pytest.raises(PersistenceError, match="Invalid"):
-        confirm_tailoring_guardrails(client, user_id="user-a", cv_version_id=2, sha256="not-a-hash")
+def test_tampered_rules_are_not_used():
+    client = FakeProfileClient()
+    save_tailoring_rules(client, user_id="user-a", toml=RULES_TOML)
+    client.rules_rows[0]["rules"]["page_limit"] = 4
+    with pytest.raises(PersistenceError, match="checksum"):
+        load_tailoring_rules(client, user_id="user-a")

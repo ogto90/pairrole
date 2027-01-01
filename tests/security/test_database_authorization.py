@@ -252,3 +252,18 @@ def test_tailoring_columns_respect_base_and_tailored_scope(database):
     database.sql("DELETE FROM public.cv_versions WHERE id=22", role="service_role")
     database.sql("""UPDATE public.cv_versions SET tailoring_guardrails=NULL, tailoring_guardrails_sha256=NULL,
         tailoring_guardrails_confirmed_at=NULL, cv_template_contract=NULL WHERE id=20""", role="service_role")
+
+
+def test_tailoring_rules_are_one_checked_row_per_user(database):
+    sha = "b" * 64
+    database.sql(f"""INSERT INTO public.tailoring_rules (user_id,rules_toml,rules,rules_sha256)
+        VALUES ('{USER_A}','version = 1','{{"version":1}}','{sha}')""", role="service_role")
+    # One row per user: saving again is an upsert, never a second row.
+    database.sql(f"""INSERT INTO public.tailoring_rules (user_id,rules_toml,rules,rules_sha256)
+        VALUES ('{USER_A}','version = 1','{{"version":1}}','{sha}')""", role="service_role", error="23505")
+    for column, value in (("rules_sha256", "'not-a-hash'"), ("rules", "'[]'"), ("rules_toml", "''")):
+        database.sql(f"UPDATE public.tailoring_rules SET {column}={value} WHERE user_id='{USER_A}'",
+                     role="service_role", error="23514")
+    for role in ("anon", "authenticated"):
+        database.sql("SELECT count(*) FROM public.tailoring_rules", role=role, error="42501")
+    database.sql(f"DELETE FROM public.tailoring_rules WHERE user_id='{USER_A}'", role="service_role")

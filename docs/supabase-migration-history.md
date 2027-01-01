@@ -17,6 +17,12 @@ on 2026-12-03 after a fresh backup, with its ledger row, in one transaction. As 
 that date the deployed ledger contains every migration in
 `supabase/migrations/`, including `20261106110502` and `20261127160000`.
 
+`20261231120000_tailoring_rules.sql` adds `tailoring_rules`: one owner-written
+set of tailoring rules per user (TOML as typed, parsed JSON and its SHA-256),
+service-role only with row level security on. Tailoring reads its rules from
+there instead of the base CV's comment block; the `cv_versions` guardrails
+columns stay for history. Apply it before deploying the app version that uses it.
+
 The October reconciliation below is historical, not the current migration count.
 See [local operations](local-supabase.md) for service control, backups and recovery.
 

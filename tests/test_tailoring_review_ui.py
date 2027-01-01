@@ -1,10 +1,10 @@
-"""Review UI for v5 tailoring: Profile guardrails panel and the diff's plan view (synthetic data only)."""
+"""Review UI for v5 tailoring: Profile rules panel and the diff's plan view (synthetic data only)."""
 
 from pathlib import Path
 
 import ui.profile as profile_ui
 from matching.tailored_cv_diff import describe_plan
-from matching.tailoring_guardrails import parse_guardrails
+from matching.tailoring_guardrails import extract_guardrails_block, parse_guardrails
 from matching.tailoring_plan import (
     BankInsertion,
     ContainerOrder,
@@ -13,12 +13,14 @@ from matching.tailoring_plan import (
     TailoringPlan,
     UnitEdit,
 )
+from matching.tailoring_rules import load_tailoring_rules, save_tailoring_rules
 from tests.test_profile_page import FakeProfileClient
 from ui.cv_diff import check_lines, coverage_rows
-from ui.profile_data import tailoring_review
+from ui.profile_data import rules_review
 
 TEMPLATE_CV = (Path(__file__).parent / "fixtures" / "cv_template_v1.tex").read_text(encoding="utf-8")
-SHA = parse_guardrails(TEMPLATE_CV).sha256()
+RULES_TOML = extract_guardrails_block(TEMPLATE_CV) or ""
+PLAIN_TEMPLATE_CV = TEMPLATE_CV[TEMPLATE_CV.index("% <<< pairrole-tailoring-guardrails"):].split("\n", 1)[1]
 
 PLAN = TailoringPlan.empty().model_copy(update={
     "target_role_reading": "Hands-on application security.",
@@ -72,18 +74,37 @@ def test_check_lines_summarize_the_guard_report():
     assert "Pages: 1 of 1 allowed." in lines
     assert "Changed units: 25% (4 of 16)." in lines
     assert "Trimmed to fit: skills.r03.e03." in lines
-    assert lines[-1] == "Guardrails: owner-confirmed."
+    assert lines[-1] == "Guardrails: owner-confirmed."  # CVs tailored before the rules moved
+    current = check_lines({"violations": [], "guardrails_present": True, "rules": {}, "skipped_rules": ["bank bullet b-x skipped: no role"]})
+    assert current[-2:] == ["Tailoring rules: from Profile.", "Rule skipped for this CV: bank bullet b-x skipped: no role."]
+    assert check_lines({"violations": [], "guardrails_present": False, "rules": {}})[-1] == "Tailoring rules: none saved (defaults)."
 
 
-def test_tailoring_review_states():
-    unconfirmed = tailoring_review(TEMPLATE_CV, {"tailoring_guardrails_sha256": SHA})
-    assert unconfirmed["confirmed"] is False and unconfirmed["problems"] == []
-    assert unconfirmed["counts"] == {"locked text": 1, "do-not-claim rule": 2, "fact": 2, "bank bullet": 2, "alternative": 2}
-    confirmed = tailoring_review(TEMPLATE_CV, {"tailoring_guardrails_sha256": SHA, "tailoring_guardrails_confirmed_at": "2026-12-03"})
-    assert confirmed["confirmed"] is True
-    stale = tailoring_review(TEMPLATE_CV, {"tailoring_guardrails_sha256": "0" * 64, "tailoring_guardrails_confirmed_at": "2026-12-03"})
-    assert stale["confirmed"] is False and "do not match this CV file" in stale["problems"][0]
-    legacy = tailoring_review("\\documentclass{article}\\begin{document}x\\end{document}", {})
+def test_describe_plan_uses_the_rules_stored_with_the_cv():
+    # The base CV no longer carries the rules; the report does.
+    rules = parse_guardrails(TEMPLATE_CV).model_dump(mode="json")
+    changes = describe_plan(PLAIN_TEMPLATE_CV, PLAN.model_dump(mode="json"), {"rules": rules})
+    by_kind = {change.kind: change for change in changes}
+    assert by_kind["insert"].after.startswith("Managed MFA")
+    assert by_kind["alternative"].after.startswith("Security engineer focused on vulnerability management.")
+
+
+def _saved(toml=RULES_TOML):
+    client = FakeProfileClient()
+    save_tailoring_rules(client, user_id="user-a", toml=toml)
+    return load_tailoring_rules(client, user_id="user-a")
+
+
+def test_rules_review_states():
+    none_saved = rules_review(TEMPLATE_CV, None)
+    assert none_saved["guardrails"] is None and none_saved["legacy_block"] == RULES_TOML
+    saved = rules_review(PLAIN_TEMPLATE_CV, _saved())
+    assert saved["legacy_block"] is None and saved["skipped"] == [] and saved["contract_problems"] == []
+    assert saved["counts"] == {"locked text": 1, "do-not-claim rule": 2, "fact": 2, "bank bullet": 2, "alternative": 2}
+    other_cv = PLAIN_TEMPLATE_CV.replace("Lab Scanner", "Other Project")
+    skipped = rules_review(other_cv, _saved())
+    assert skipped["skipped"] == ["bank bullet b-ctf skipped: this CV has no single role or project named Lab Scanner"]
+    legacy = rules_review("\\documentclass{article}\\begin{document}x\\end{document}", None)
     assert legacy["contract_problems"]
 
 
@@ -93,42 +114,62 @@ def _fresh_context():
     profile_data._load_profile_context_cached.clear()
 
 
-def _template_client(confirmed_at=None):
+def _template_client(source=TEMPLATE_CV):
     client = FakeProfileClient()
-    client.cvs[0].update({
-        "file_path": "user-a/base/template.tex",
-        "tailoring_guardrails_sha256": SHA,
-        "tailoring_guardrails_confirmed_at": confirmed_at,
-        "cv_template_contract": "pairrole-cv-template v1",
-    })
-    client.storage[("cv-artifacts", "user-a/base/template.tex")] = TEMPLATE_CV.encode()
+    client.cvs[0].update({"file_path": "user-a/base/template.tex", "cv_template_contract": "pairrole-cv-template v1"})
+    client.storage[("cv-artifacts", "user-a/base/template.tex")] = source.encode()
     return client
 
 
-def test_profile_panel_requires_confirmation_and_confirms_the_reviewed_hash():
+def _profile_app():
     from streamlit.testing.v1 import AppTest
 
     _fresh_context()
-    profile_ui._APPTEST_CLIENT = _template_client()
-    app = AppTest.from_function(profile_ui._render_profile_app_test, default_timeout=10).run()
+    return AppTest.from_function(profile_ui._render_profile_app_test, default_timeout=10).run()
+
+
+def test_profile_panel_imports_a_rules_block_left_in_the_cv_file():
+    profile_ui._APPTEST_CLIENT = client = _template_client()
+    app = _profile_app()
     assert not app.exception
-    assert any("Tailoring is disabled until you confirm" in str(item.value) for item in app.warning)
-    confirm = next(button for button in app.button if button.label == "Confirm guardrails")
-    assert profile_ui._APPTEST_CLIENT.writes == []
-    confirm.click().run()
-    method, path, payload = profile_ui._APPTEST_CLIENT.writes[-1]
-    assert method == "PATCH" and f"tailoring_guardrails_sha256=eq.{SHA}" in path
-    assert set(payload) == {"tailoring_guardrails_confirmed_at"}
-    # Confirmation is shown once, in the tailoring panel, not as an upload message.
-    assert not any("Tailoring guardrails confirmed" in str(item.value) for item in app.success)
+    assert any("contains a tailoring rules block" in str(item.value) for item in app.warning)
+    assert client.rules_rows == []
+    next(button for button in app.button if button.label == "Import rules from the CV file").click().run()
+    assert not app.exception
+    [row] = client.rules_rows
+    assert row["rules_toml"] == RULES_TOML
+    assert any("still contains the rules block you imported" in str(item.value) for item in app.info)
+
+
+def test_profile_panel_saves_edited_rules_and_reports_problems():
+    profile_ui._APPTEST_CLIENT = client = _template_client(PLAIN_TEMPLATE_CV)
+    app = _profile_app()
+    assert any("No tailoring rules saved" in str(item.value) for item in app.info)
+    area = app.text_area[0]
+    area.input("version = 1\npage_limit = [").run()
+    next(button for button in app.button if button.label == "Save rules").click().run()
+    assert client.rules_rows == []
+    assert any("The rules were not saved" in str(item.value) for item in app.error)
+    app.text_area[0].input('version = 1\nspelling = "en-GB"\npage_limit = 2\n').run()
+    next(button for button in app.button if button.label == "Save rules").click().run()
+    assert not app.exception
+    [row] = client.rules_rows
+    assert row["rules"]["spelling"] == "en-GB"
+    assert any("Tailoring rules saved" in str(item.value) for item in app.success)
+
+
+def test_profile_panel_lists_rules_skipped_for_this_cv():
+    profile_ui._APPTEST_CLIENT = client = _template_client(PLAIN_TEMPLATE_CV.replace("Lab Scanner", "Other Project"))
+    save_tailoring_rules(client, user_id="user-a", toml=RULES_TOML)
+    app = _profile_app()
+    assert not app.exception
+    assert any("Skipped for this CV" in str(item.value) and "b-ctf" in str(item.value) for item in app.warning)
 
 
 def test_profile_panel_counts_use_singular_and_plural():
-    from streamlit.testing.v1 import AppTest
-
-    _fresh_context()
-    profile_ui._APPTEST_CLIENT = _template_client()
-    app = AppTest.from_function(profile_ui._render_profile_app_test, default_timeout=10).run()
+    profile_ui._APPTEST_CLIENT = client = _template_client(PLAIN_TEMPLATE_CV)
+    save_tailoring_rules(client, user_id="user-a", toml=RULES_TOML)
+    app = _profile_app()
     caption = " ".join(str(item.value) for item in app.caption)
     assert "1 locked text ·" in caption and "2 do-not-claim rules" in caption and "2 facts" in caption
 
@@ -141,7 +182,7 @@ def test_profile_panel_shows_contract_errors_for_unsupported_cvs():
     app = AppTest.from_function(profile_ui._render_profile_app_test, default_timeout=10).run()
     assert not app.exception
     assert any("does not follow the PairRole CV template" in str(item.value) for item in app.error)
-    assert not any(button.label == "Confirm guardrails" for button in app.button)
+    assert not any(button.label == "Import rules from the CV file" for button in app.button)
 
 
 _DIFF_CLIENT = None

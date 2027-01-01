@@ -206,8 +206,9 @@ def test_tailoring_readiness_reads_the_base_cv_state():
     assert "does not follow the PairRole CV template" in tailoring_readiness(client, "user-1", 2)
     assert "is_base=eq.true" in client.paths[0] and "user_id=eq.user-1" in client.paths[0]
     tailoring_readiness.clear()
-    assert "Confirm the tailoring guardrails" in tailoring_readiness(
-        Client({"cv_template_contract": "v1", "tailoring_guardrails_sha256": "a" * 64}), "user-1", 2)
+    # An old unconfirmed guardrails block no longer gates tailoring; rules live on Profile.
+    assert tailoring_readiness(
+        Client({"cv_template_contract": "v1", "tailoring_guardrails_sha256": "a" * 64}), "user-1", 2) is None
     tailoring_readiness.clear()
     assert tailoring_readiness(Client({"cv_template_contract": "v1"}), "user-1", 2) is None
     tailoring_readiness.clear()
