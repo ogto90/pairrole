@@ -72,8 +72,9 @@ REQUIRED = {
         "test_prompt_injection_obeyed_by_the_model_is_rejected",
         "test_two_invalid_plans_persist_nothing_and_write_private_diagnostics",
         "test_model_input_and_artifact_never_contain_comments",
-        "test_unconfirmed_or_changed_guardrails_block_tailoring",
-        "test_confirmation_targets_exactly_the_reviewed_hash",
+        # Rules come only from the owner's saved rules, never from the untrusted CV file.
+        "test_rules_come_from_profile_not_from_the_cv_file",
+        "test_tampered_rules_are_not_used",
     },
     "http": {
         "rejects private, special-use, mapped, and transition addresses",
