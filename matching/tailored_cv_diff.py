@@ -249,11 +249,13 @@ def _unit_label(template: CVTemplate | None, unit_id: str) -> str:
 
 def describe_plan(
     base_source: str, plan_json: dict[str, Any], report: dict[str, Any] | None = None,
+    *, base_guardrails: dict[str, Any] | None = None,
 ) -> tuple[PlanChange, ...]:
     """Every change in a stored plan, with base text, new text, requirement and reason.
 
     ``report`` adds the bullets removed after the plan to meet bullet limits and
-    holds the rules applied at generation time.
+    holds the rules applied at generation time. ``base_guardrails`` are the rules
+    recorded on the base CV row, for older CVs whose report has none.
     """
 
     plan = TailoringPlan.model_validate(plan_json)
@@ -271,9 +273,12 @@ def describe_plan(
             guardrails = None
     else:
         # CVs tailored before the rules moved to Profile carried them in the base CV.
+        # A comment-only upload may have removed the block since; its row keeps the rules.
         try:
             guardrails = parse_guardrails(base_source)
-        except GuardrailsError:
+            if guardrails is None and base_guardrails:
+                guardrails = guardrails_from_json(base_guardrails)
+        except (GuardrailsError, ValueError):
             guardrails = None
 
     def text_of(unit_id: str) -> str:

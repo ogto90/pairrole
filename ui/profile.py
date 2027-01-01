@@ -294,10 +294,14 @@ def _poll_cv_parse(client: SupabaseRestClient, user_id: str, page_key: tuple | N
     else:
         if task["old_cv_id"] is not None:
             st.session_state.pop(f"profile_base_pdf_{task['old_cv_id']}", None)
-        st.session_state["profile_cv_flash"] = (
+        result = future.result()
+        flash = (
             "CV updated. Its visible text is unchanged, so the CandidateProfile and Fit ratings were kept"
-            if future.result().get("profile_reused") else "CV and CandidateProfile updated"
+            if result.get("profile_reused") else "CV and CandidateProfile updated"
         )
+        if result.get("tailored_cvs_carried") is False:
+            flash += ". Existing tailored CVs could not be moved to the new version, so job cards no longer show them"
+        st.session_state["profile_cv_flash"] = flash
         st.session_state["profile_cv_upload_nonce"] = st.session_state.get("profile_cv_upload_nonce", 0) + 1
         if page_key is not None:
             # The save advanced the data revision. Hand the app the fresh

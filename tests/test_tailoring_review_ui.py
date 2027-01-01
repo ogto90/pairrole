@@ -80,6 +80,12 @@ def test_check_lines_summarize_the_guard_report():
     assert check_lines({"violations": [], "guardrails_present": False, "rules": {}})[-1] == "Tailoring rules: none saved (defaults)."
 
 
+def test_describe_plan_falls_back_to_the_rules_recorded_on_the_base_cv():
+    rules = parse_guardrails(TEMPLATE_CV).model_dump(mode="json")
+    changes = describe_plan(PLAIN_TEMPLATE_CV, PLAN.model_dump(mode="json"), {}, base_guardrails=rules)
+    assert changes == describe_plan(TEMPLATE_CV, PLAN.model_dump(mode="json"), {})
+
+
 def test_describe_plan_uses_the_rules_stored_with_the_cv():
     # The base CV no longer carries the rules; the report does.
     rules = parse_guardrails(TEMPLATE_CV).model_dump(mode="json")
