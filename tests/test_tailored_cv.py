@@ -23,7 +23,7 @@ from matching.tailored_cv import (
     tailoring_fingerprint,
     validate_tailored_latex,
 )
-from matching.tailoring_guardrails import parse_guardrails
+from matching.tailoring_guardrails import extract_guardrails_block, parse_guardrails, parse_rules_toml
 from matching.tailoring_guards import GuardContext, check_plan
 from matching.tailoring_pipeline import request_plan
 from matching.tailoring_plan import TAILORING_PLAN_PROMPT, TailoringPlan, UnitEdit
@@ -387,17 +387,29 @@ def test_latex_validation_rejects_unsafe_or_incomplete_output(source):
 
 
 class FakeTailoredClient:
-    def __init__(self, source=TEMPLATE_CV, *, confirmed=True):
+    """Fake Supabase for generation.
+
+    For convenience the owner's saved rules are the TOML block in the test CV's
+    comments (synthetic fixture); generation itself never reads the CV's comments.
+    ``saved_rules=False`` means the owner has saved no rules.
+    """
+
+    def __init__(self, source=TEMPLATE_CV, *, saved_rules=True):
         self.rows = []
         self.uploads = []
         self.source = source
-        guardrails = parse_guardrails(source)
-        self.base_row = {
-            "id": 2,
-            "user_id": "user-1",
-            "tailoring_guardrails_sha256": guardrails.sha256() if guardrails else None,
-            "tailoring_guardrails_confirmed_at": "2026-12-03T10:00:00Z" if confirmed and guardrails else None,
-        }
+        self.saved_rules = saved_rules
+        self.base_row = {"id": 2, "user_id": "user-1"}
+
+    def rules_rows(self):
+        block = extract_guardrails_block(self.source) if self.saved_rules else None
+        if block is None:
+            return []
+        guardrails = parse_rules_toml(block)
+        return [{
+            "user_id": "user-1", "rules_toml": block, "rules": guardrails.model_dump(mode="json"),
+            "rules_sha256": guardrails.sha256(), "updated_at": "2026-12-31T10:00:00Z",
+        }]
 
     def resolve_active_base_cv(self, user_id=None):
         return ActiveBaseCV(2, "user-1", "cv-artifacts", "user-1/base/main_example.tex", True, True)
@@ -416,6 +428,8 @@ class FakeTailoredClient:
         return self.source.encode()
 
     def get_json(self, path):
+        if path.startswith("/rest/v1/tailoring_rules?"):
+            return self.rules_rows() if "user_id=eq.user-1" in path else []
         query = parse_qs(urlparse(path).query)
         filters = {
             key: value[0][3:]

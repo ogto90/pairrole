@@ -37,7 +37,7 @@ def tailoring_readiness(_client: SupabaseRestClient, user_id: str, cv_version_id
     This only disables the button; generation enforces the same rules itself.
     """
     rows = _client.get_json("/rest/v1/cv_versions?" + urlencode({
-        "select": "id,user_id,tailoring_guardrails_sha256,tailoring_guardrails_confirmed_at,cv_template_contract",
+        "select": "id,user_id,cv_template_contract",
         "id": f"eq.{cv_version_id}", "user_id": f"eq.{user_id}", "is_base": "eq.true",
     }))
     if not isinstance(rows, list) or len(rows) != 1:
@@ -45,8 +45,6 @@ def tailoring_readiness(_client: SupabaseRestClient, user_id: str, cv_version_id
     row = rows[0]
     if not row.get("cv_template_contract"):
         return "The base CV does not follow the PairRole CV template. See Profile for what to fix."
-    if row.get("tailoring_guardrails_sha256") and not row.get("tailoring_guardrails_confirmed_at"):
-        return "Confirm the tailoring guardrails in Profile first."
     return None
 
 

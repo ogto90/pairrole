@@ -1,15 +1,21 @@
-"""Owner-written tailoring guardrails, read deterministically from the base CV.
+"""Owner-written tailoring rules, parsed deterministically.
 
-The block lives in LaTeX comments::
+The owner writes the rules as TOML on Profile; they are stored per user, not in
+the CV file, and apply to whichever base CV is active. Rules that do not fit
+the active CV (a bank role it does not have, a kept bullet it does not show)
+are skipped with a note instead of blocking tailoring; see
+``applicable_guardrails``.
+
+Older base CVs carried the same TOML in a LaTeX comment block::
 
     % >>> pairrole-tailoring-guardrails v1
     % version = 1
     % ...TOML...
     % <<< pairrole-tailoring-guardrails
 
-The CV file is untrusted. These rules become trusted only after the owner
-confirms them in Profile; the confirmed JSON and its SHA-256 are stored with
-the base CV version and form part of the tailoring cache identity.
+Tailoring ignores that block now. ``extract_guardrails_block`` remains so
+Profile can import it once, and so CVs tailored before the move can still be
+explained.
 """
 
 from __future__ import annotations
@@ -201,15 +207,27 @@ def extract_guardrails_block(source: str) -> str | None:
 
 
 def parse_guardrails(source: str) -> TailoringGuardrails | None:
-    """Parse the block from the raw (unstripped) CV. None means no block."""
+    """Parse the legacy block from the raw (unstripped) CV. None means no block."""
 
     block = extract_guardrails_block(source)
     if block is None:
         return None
+    return _parse_toml(block, syntax_hint=" inside the block (lines count from the start marker)")
+
+
+def parse_rules_toml(text: str) -> TailoringGuardrails | None:
+    """Parse rules written on Profile. Blank text means no rules."""
+
+    if not text.strip():
+        return None
+    return _parse_toml(text, syntax_hint="")
+
+
+def _parse_toml(text: str, *, syntax_hint: str) -> TailoringGuardrails:
     try:
-        data = tomllib.loads(block)
+        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
-        raise GuardrailsError([f"TOML syntax error inside the block (lines count from the start marker): {exc}"]) from None
+        raise GuardrailsError([f"TOML syntax error{syntax_hint}: {exc}"]) from None
     try:
         return TailoringGuardrails.model_validate(data)
     except ValidationError as exc:
@@ -284,6 +302,82 @@ def check_guardrails_against_template(guardrails: TailoringGuardrails, template:
         if _spaces(text) not in _spaces(document):
             problems.append(f"locked_text is not in the base CV: {text[:60]}")
     return problems
+
+
+def applicable_guardrails(
+    guardrails: TailoringGuardrails, template: CVTemplate,
+) -> tuple[TailoringGuardrails, list[str]]:
+    """Drop the rules this CV cannot use and say which ones.
+
+    Rules are kept per user and outlive any one CV, so a rule naming a role,
+    bullet, section or sentence the active CV does not have is skipped rather
+    than blocking tailoring. Skipping only ever loosens what the rule would
+    have allowed the model to add (bank bullets, kept bullets, editable
+    headline lines) or tightens a do_not_claim exception; a do_not_claim the CV
+    already matches is dropped because the owner's own CV states it.
+    """
+
+    notes: list[str] = []
+    names: dict[str, list[str]] = {}
+    for container in template.containers:
+        names.setdefault(container.name, []).append(container.id)
+
+    def one_container(role: str) -> bool:
+        return len(names.get(role, [])) == 1
+
+    bank = [item for item in guardrails.bank if one_container(item.role)]
+    notes += [f"bank bullet {item.id} skipped: this CV has no single role or project named {item.role}" for item in guardrails.bank if item not in bank]
+    limits_list = [item for item in guardrails.bullet_limit if one_container(item.role)]
+    notes += [f"bullet limit for {item.role} skipped: this CV has no single role or project with that name" for item in guardrails.bullet_limit if item not in limits_list]
+
+    keep: list[str] = []
+    for snippet in guardrails.keep_bullets:
+        found = len(_bullets_matching(template, snippet))
+        if found == 1:
+            keep.append(snippet)
+        else:
+            notes.append(f"kept bullet skipped: it matches {found} bullets in this CV, not one: {snippet[:60]}")
+    staged = guardrails.model_copy(update={"bullet_limit": limits_list, "keep_bullets": keep})
+    limits = bullet_limits(staged, template)
+    per_container: dict[str, int] = {}
+    within_limits: list[str] = []
+    for snippet in keep:
+        container_id = _bullets_matching(template, snippet)[0].container or ""
+        per_container[container_id] = per_container.get(container_id, 0) + 1
+        if container_id in limits and per_container[container_id] > limits[container_id]:
+            notes.append(f"kept bullet skipped: {container_id} already keeps its limit of {limits[container_id]}: {snippet[:60]}")
+        else:
+            within_limits.append(snippet)
+
+    headline_count = len(template.headlines)
+    headline_lines = [line for line in guardrails.editable_headline_lines if line <= headline_count]
+    notes += [f"editable headline line {line} skipped: this CV has {headline_count} headline lines" for line in guardrails.editable_headline_lines if line > headline_count]
+
+    section_titles = {section.title.casefold() for section in template.sections} | {"header"}
+    sections = section_plain_texts(template)
+    claims: list[DoNotClaim] = []
+    for claim in guardrails.do_not_claim:
+        known = [name for name in claim.except_sections if name.casefold() in section_titles]
+        notes += [f"do_not_claim {claim.id}: exception for section {name} skipped; this CV has no such section" for name in claim.except_sections if name not in known]
+        excepted = {name.casefold() for name in known}
+        matched = next((title for title, text in sections if title.casefold() not in excepted and any(re.search(pattern, text) for pattern in claim.patterns)), None)
+        if matched is not None:
+            notes.append(f"do_not_claim {claim.id} skipped: this CV already says it in section {matched}")
+            continue
+        claims.append(claim.model_copy(update={"except_sections": known}))
+
+    document = _spaces(" ".join(text for _, text in sections))
+    locked = [text for text in guardrails.locked_text if _spaces(text) in document]
+    notes += [f"locked text skipped: this CV does not contain it: {text[:60]}" for text in guardrails.locked_text if text not in locked]
+
+    applied = TailoringGuardrails.model_validate(guardrails.model_copy(update={
+        "bank": bank, "bullet_limit": limits_list, "keep_bullets": within_limits,
+        "editable_headline_lines": headline_lines, "do_not_claim": claims, "locked_text": locked,
+    }).model_dump(mode="python"))
+    leftover = check_guardrails_against_template(applied, template)
+    if leftover:  # every check above has a matching skip; this is a safety net
+        raise GuardrailsError(leftover)
+    return applied, notes
 
 
 def alternative_warnings(guardrails: TailoringGuardrails, template: CVTemplate) -> list[str]:

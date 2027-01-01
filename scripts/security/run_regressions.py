@@ -95,6 +95,7 @@ REQUIRED = {
         "test_cv_bucket_is_private",
         "test_listing_already_applied_to_stays_out_of_ready_to_rate_after_profile_edits",
         "test_tailoring_columns_respect_base_and_tailored_scope",
+        "test_tailoring_rules_are_one_checked_row_per_user",
     },
 }
 REQUIRED["python-portable"] = REQUIRED["python"] - {

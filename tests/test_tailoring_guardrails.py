@@ -9,9 +9,12 @@ from matching.tailoring_guardrails import (
     GuardrailsError,
     TailoringGuardrails,
     alternative_warnings,
+    applicable_guardrails,
     bank_container,
     check_guardrails_against_template,
+    extract_guardrails_block,
     parse_guardrails,
+    parse_rules_toml,
 )
 
 RAW = (Path(__file__).parent / "fixtures" / "cv_template_v1.tex").read_text(encoding="utf-8")
@@ -182,3 +185,65 @@ def test_model_view_lists_bullet_limits_only_when_set():
     guardrails = parse_guardrails(LIMITS)
     assert "bullet_limits" not in guardrails.model_view(page_limit=1)
     assert guardrails.model_view(page_limit=1, bullet_limits={"role.example-corp": 2})["bullet_limits"] == {"role.example-corp": 2}
+
+
+def _rules(top: str = "", tables: str = "", **replacements: str) -> TailoringGuardrails:
+    """The fixture's rules as saved on Profile, optionally edited."""
+
+    toml = (extract_guardrails_block(RAW) or "").replace("version = 1\n", "version = 1\n" + top, 1)
+    for old, new in replacements.items():
+        toml = toml.replace(old, new)
+    parsed = parse_rules_toml(toml + tables)
+    assert parsed is not None
+    return parsed
+
+
+def test_rules_that_fit_the_cv_apply_unchanged():
+    rules = _rules()
+    applied, skipped = applicable_guardrails(rules, TEMPLATE)
+    assert applied == rules and skipped == []
+
+
+def test_rules_that_do_not_fit_the_cv_are_skipped_with_a_note():
+    rules = _rules(
+        'max_role_bullets = 3\nkeep_bullets = ["Introduced SAST", "Ran threat modeling", "Support incident", '
+        '"Wrote internal", "not in this cv", "Ran"]\n',
+        '\n[[bullet_limit]]\nrole = "Gone Ltd"\nmax_bullets = 2\n',
+        **{
+            'role = "Lab Scanner"': 'role = "Nowhere"',
+            "editable_headline_lines = [2]": "editable_headline_lines = [2, 3]",
+            'locked_text = ["First security hire at Example Corp."]': 'locked_text = ["First security hire at Example Corp.", "Absent sentence."]',
+            'except_sections = ["CERTIFICATIONS"]': 'except_sections = ["CERTIFICATIONS", "AWARDS"]',
+        },
+    )
+    applied, skipped = applicable_guardrails(rules, TEMPLATE)
+    assert [item.id for item in applied.bank] == ["b-iam"]
+    assert applied.bullet_limit == []
+    assert applied.keep_bullets == ["Introduced SAST", "Ran threat modeling", "Support incident"]
+    assert applied.editable_headline_lines == [2]
+    assert applied.locked_text == ["First security hire at Example Corp."]
+    assert next(item for item in applied.do_not_claim if item.id == "cissp").except_sections == ["CERTIFICATIONS"]
+    assert check_guardrails_against_template(applied, TEMPLATE) == []
+    assert skipped == [
+        "bank bullet b-ctf skipped: this CV has no single role or project named Nowhere",
+        "bullet limit for Gone Ltd skipped: this CV has no single role or project with that name",
+        "kept bullet skipped: it matches 0 bullets in this CV, not one: not in this cv",
+        "kept bullet skipped: it matches 2 bullets in this CV, not one: Ran",
+        "kept bullet skipped: role.example-corp already keeps its limit of 3: Wrote internal",
+        "editable headline line 3 skipped: this CV has 2 headline lines",
+        "do_not_claim cissp: exception for section AWARDS skipped; this CV has no such section",
+        "locked text skipped: this CV does not contain it: Absent sentence.",
+    ]
+
+
+def test_a_do_not_claim_the_cv_already_states_is_skipped():
+    rules = _rules(**{"(?i)\\bCISSP\\b": "(?i)\\bOWASP ZAP\\b"})
+    applied, skipped = applicable_guardrails(rules, TEMPLATE)
+    assert [item.id for item in applied.do_not_claim] == ["people-management"]
+    assert skipped == ["do_not_claim cissp skipped: this CV already says it in section PROFESSIONAL EXPERIENCE"]
+
+
+def test_rules_typed_on_profile_parse_without_comment_markers():
+    assert parse_rules_toml("") is None and parse_rules_toml(" \n ") is None
+    with pytest.raises(GuardrailsError, match="TOML syntax error: "):
+        parse_rules_toml("version = 1\npage_limit = [")

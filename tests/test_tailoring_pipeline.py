@@ -13,7 +13,7 @@ from matching.tailored_cv import (
     generate_or_reuse_tailored_cv,
     tailoring_fingerprint,
 )
-from matching.tailoring_guardrails import parse_guardrails
+from matching.tailoring_guardrails import TailoringGuardrails, parse_guardrails
 from matching.tailoring_plan import (
     ContainerOrder,
     RequirementCoverage,
@@ -212,16 +212,28 @@ def test_without_guardrails_the_base_page_count_is_the_limit(monkeypatch):
     assert '"page_limit":2' in ai.requests[0]["input"][1]["content"]
 
 
-def test_unconfirmed_or_changed_guardrails_block_tailoring(monkeypatch):
+def test_rules_come_from_profile_not_from_the_cv_file(monkeypatch):
     monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler())
+    # The CV file still has a rules block, but the owner saved no rules: defaults apply.
+    client = FakeTailoredClient(saved_rules=False)
+    ai = FakeTailoredAI(TailoringPlan.empty())
+    result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    model_input = ai.requests[0]["input"][1]["content"]
+    assert "f-scope" not in model_input and "as-vuln" not in model_input
+    report = result["row"]["tailoring_report"]
+    assert report["guardrails_present"] is False and report["skipped_rules"] == []
+    assert report["rules"] == TailoringGuardrails.defaults().model_dump(mode="json")
+
+
+def test_rules_that_do_not_fit_the_cv_are_skipped_and_recorded(monkeypatch):
+    monkeypatch.setattr("matching.tailored_cv.compile_latex", fake_compiler())
+    client = FakeTailoredClient(TEMPLATE_CV.replace('% role = "Lab Scanner"', '% role = "Nowhere"'))
     ai = FakeTailoredAI(VALID)
-    with pytest.raises(TailoredCVError, match="Confirm the tailoring guardrails in Profile"):
-        generate_or_reuse_tailored_cv(FakeTailoredClient(confirmed=False), **generation_args(ai))
-    changed = FakeTailoredClient()
-    changed.source = TEMPLATE_CV.replace("% page_limit = 1", "% page_limit = 2")
-    with pytest.raises(TailoredCVError, match="Confirm the tailoring guardrails in Profile"):
-        generate_or_reuse_tailored_cv(changed, **generation_args(ai))
-    assert ai.calls == 0
+    result = generate_or_reuse_tailored_cv(client, **generation_args(ai))
+    report = result["row"]["tailoring_report"]
+    assert report["skipped_rules"] == ["bank bullet b-ctf skipped: this CV has no single role or project named Nowhere"]
+    assert [item["id"] for item in report["rules"]["bank"]] == ["b-iam"]
+    assert "b-ctf" not in ai.requests[0]["input"][1]["content"]
 
 
 def test_cv_outside_the_template_contract_fails_with_the_unsupported_constructs(monkeypatch):

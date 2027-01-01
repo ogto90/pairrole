@@ -324,7 +324,12 @@ def check_lines(report: dict[str, Any]) -> list[str]:
         lines.append("Removed for bullet limits: " + ", ".join(str(item) for item in report["limit_trims"]) + ".")
     if report.get("trims"):
         lines.append("Trimmed to fit: " + ", ".join(str(item) for item in report["trims"]) + ".")
-    lines.append("Guardrails: " + ("owner-confirmed" if report.get("guardrails_present") else "none in this CV (defaults)") + ".")
+    if "rules" in report:
+        lines.append("Tailoring rules: " + ("from Profile" if report.get("guardrails_present") else "none saved (defaults)") + ".")
+    else:
+        lines.append("Guardrails: " + ("owner-confirmed" if report.get("guardrails_present") else "none in this CV (defaults)") + ".")
+    for note in report.get("skipped_rules") or []:
+        lines.append(f"Rule skipped for this CV: {note}.")
     return lines
 
 
@@ -397,7 +402,7 @@ def render_cv_diff(client: SupabaseRestClient, user_id: str | None = None) -> No
         st.link_button("Back to Jobs", "?view=jobs")
         return
 
-    # Comments hold private notes and guardrails; compare visible content only.
+    # Comments can hold private notes; compare visible content only.
     diff = compare_cv_sources(strip_latex_comments(context.base_source), context.tailored_source)
     job = context.job or {}
     title = f"{job.get('title', 'Tailored CV')} · {job.get('company', '')}".strip(" ·")

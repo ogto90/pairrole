@@ -46,6 +46,7 @@ class Phase0MigrationReviewTests(unittest.TestCase):
             "20261203150000_duplicate_match_preserved_summaries.sql",
             "20261203190000_fit_rated_at.sql",
             "20261230120000_fit_assessment_summary_revision.sql",
+            "20261231120000_tailoring_rules.sql",
         ]
         self.assertEqual(actual, expected + later_migrations)
         versions = [name.split("_", 1)[0] for name in actual]

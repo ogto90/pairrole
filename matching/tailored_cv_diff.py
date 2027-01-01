@@ -18,7 +18,14 @@ from .cv_template import (
     read_command,
     strip_latex_comments,
 )
-from .tailoring_guardrails import GuardrailsError, bank_container, bullet_limits, parse_guardrails
+from .tailoring_guardrails import (
+    GuardrailsError,
+    TailoringGuardrails,
+    bank_container,
+    bullet_limits,
+    guardrails_from_json,
+    parse_guardrails,
+)
 from .tailoring_plan import TailoringPlan
 
 
@@ -245,7 +252,8 @@ def describe_plan(
 ) -> tuple[PlanChange, ...]:
     """Every change in a stored plan, with base text, new text, requirement and reason.
 
-    ``report`` adds the bullets removed after the plan to meet bullet limits.
+    ``report`` adds the bullets removed after the plan to meet bullet limits and
+    holds the rules applied at generation time.
     """
 
     plan = TailoringPlan.model_validate(plan_json)
@@ -253,10 +261,20 @@ def describe_plan(
         template: CVTemplate | None = parse_cv_template(strip_latex_comments(base_source))
     except CVTemplateError:
         template = None
-    try:
-        guardrails = parse_guardrails(base_source)
-    except GuardrailsError:
-        guardrails = None
+    guardrails: TailoringGuardrails | None = None
+    stored = (report or {}).get("rules")
+    if stored is not None:
+        # Rules applied at generation time; the owner may have edited them since.
+        try:
+            guardrails = guardrails_from_json(stored)
+        except ValueError:
+            guardrails = None
+    else:
+        # CVs tailored before the rules moved to Profile carried them in the base CV.
+        try:
+            guardrails = parse_guardrails(base_source)
+        except GuardrailsError:
+            guardrails = None
 
     def text_of(unit_id: str) -> str:
         unit = template.unit(unit_id) if template else None

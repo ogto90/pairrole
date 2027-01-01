@@ -38,6 +38,7 @@ class FakeProfileClient:
         }]
         self.storage = {("cv-artifacts", "user-a/base/old.tex"): VALID_TEX}
         self.search_rows = []
+        self.rules_rows = []
         self.writes = []
         self.next_cv = 2
         self.next_profile = 12
@@ -54,6 +55,8 @@ class FakeProfileClient:
     def get_json(self, path):
         if "/search_profiles?" in path:
             return [copy.deepcopy(row) for row in self.search_rows if row["user_id"] in path]
+        if "/tailoring_rules?" in path:
+            return [copy.deepcopy(row) for row in self.rules_rows if f"user_id=eq.{row['user_id']}" in path]
         raise AssertionError(path)
 
     def upload_storage_object(self, bucket, path, data, *, content_type):
@@ -77,6 +80,9 @@ class FakeProfileClient:
             self.next_profile += 1
             self.profiles.append(row)
             return [copy.deepcopy(row)]
+        if path == "/rest/v1/tailoring_rules?on_conflict=user_id" and method == "POST":
+            self.rules_rows = [row for row in self.rules_rows if row["user_id"] != payload["user_id"]] + [copy.deepcopy(payload)]
+            return [copy.deepcopy(payload)]
         if path == "/rest/v1/search_profiles" and method == "POST":
             row = {"id": len(self.search_rows) + 1, **payload}
             self.search_rows.append(row)
@@ -99,6 +105,8 @@ class FakeProfileClient:
 
     def request(self, method, path, **kwargs):
         self.writes.append((method, path, kwargs))
+        if method == "DELETE" and "/tailoring_rules?" in path:
+            self.rules_rows = [row for row in self.rules_rows if f"user_id=eq.{row['user_id']}" not in path]
         if method == "DELETE" and "/cv_versions?" in path:
             cv_id = int(path.split("id=eq.", 1)[1].split("&", 1)[0])
             self.cvs = [row for row in self.cvs if row["id"] != cv_id]
