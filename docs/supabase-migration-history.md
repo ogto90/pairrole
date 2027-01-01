@@ -21,7 +21,9 @@ that date the deployed ledger contains every migration in
 set of tailoring rules per user (TOML as typed, parsed JSON and its SHA-256),
 service-role only with row level security on. Tailoring reads its rules from
 there instead of the base CV's comment block; the `cv_versions` guardrails
-columns stay for history. Apply it before deploying the app version that uses it.
+columns stay for history. It was applied to the local deployment on 2027-01-01
+after a fresh backup, with its ledger row, in one transaction, before the app
+version that uses it was deployed.
 
 The October reconciliation below is historical, not the current migration count.
 See [local operations](local-supabase.md) for service control, backups and recovery.
