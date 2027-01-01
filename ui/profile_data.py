@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from collections.abc import Callable
@@ -282,9 +283,41 @@ def rules_review(source: str, saved: SavedRules | None) -> dict[str, Any]:
     }
 
 
+def _same_visible_text(client: SupabaseRestClient, *, old_cv: dict[str, Any] | None, source: str) -> bool:
+    """Whether the upload differs from the active CV only in LaTeX comments."""
+
+    if old_cv is None:
+        return False
+    try:
+        old_source = client.download_storage_object(str(old_cv["storage_bucket"]), str(old_cv["file_path"])).decode("utf-8")
+    except Exception:  # noqa: BLE001 - when it cannot be checked, treat it as a changed CV
+        return False
+    return strip_latex_comments(old_source) == strip_latex_comments(source)
+
+
+def _carry_tailored_cvs(client: SupabaseRestClient, *, user_id: str, old_cv_id: int, new_cv_id: int) -> bool:
+    """Link the old version's tailored CVs to a new version with the same visible text.
+
+    Job cards show only CVs tailored from the active base CV, so without this a
+    comment-only upload hides every tailored CV. It is one statement, so either
+    all of them move or none do. The new CV is already active by now; a failure
+    here must not report the upload itself as failed.
+    """
+
+    query = urlencode({"user_id": f"eq.{user_id}", "is_base": "eq.false", "source_cv_version_id": f"eq.{old_cv_id}"})
+    try:
+        client.json_request(
+            "PATCH", f"/rest/v1/cv_versions?{query}", {"source_cv_version_id": new_cv_id}, prefer="return=minimal",
+        )
+    except Exception:  # noqa: BLE001 - reported to the owner through the result
+        logging.exception("Tailored CVs could not be carried over to the new base CV version")
+        return False
+    return True
+
+
 def _reusable_profile(
     client: SupabaseRestClient, *, user_id: str, old_cv: dict[str, Any] | None,
-    old_profile_id: int | None, source: str, model: str,
+    old_profile_id: int | None, same_text: bool, model: str,
 ) -> CandidateProfile | None:
     """Return the active profile when the new upload shows the parser exactly what the old CV did.
 
@@ -298,13 +331,7 @@ def _reusable_profile(
     it, so that check rejected every real profile. Loading the stored profile
     under the current model (extra fields forbidden) checks compatibility.
     """
-    if old_cv is None or old_profile_id is None:
-        return None
-    try:
-        old_source = client.download_storage_object(str(old_cv["storage_bucket"]), str(old_cv["file_path"])).decode("utf-8")
-    except Exception:  # noqa: BLE001 - reuse is an optimization; parsing is always safe
-        return None
-    if strip_latex_comments(old_source) != strip_latex_comments(source):
+    if old_cv is None or old_profile_id is None or not same_text:
         return None
     row = next((r for r in client.list_profiles(user_id, int(old_cv["id"])) if int(r["id"]) == old_profile_id), None)
     if (
@@ -334,10 +361,19 @@ def save_and_parse_base_cv(
     old_profiles = client.list_active_profiles_for_user(user_id)
     if len(old_profiles) > 1 or (old_profiles and (old_cv_id is None or int(old_profiles[0]["cv_version_id"]) != old_cv_id)):
         raise PersistenceError("The active CV and CandidateProfile lineage is inconsistent; replacement was not started.")
+    old_cv = active_cvs[0] if active_cvs else None
+    same_text = _same_visible_text(client, old_cv=old_cv, source=source)
     reused = _reusable_profile(
-        client, user_id=user_id, old_cv=active_cvs[0] if active_cvs else None,
-        old_profile_id=int(old_profiles[0]["id"]) if old_profiles else None, source=source, model=model,
+        client, user_id=user_id, old_cv=old_cv,
+        old_profile_id=int(old_profiles[0]["id"]) if old_profiles else None, same_text=same_text, model=model,
     )
+    # CVs tailored before the rules moved to Profile are explained with the
+    # rules recorded on their base CV, so those move along with them.
+    legacy_rules = {
+        key: old_cv[key]
+        for key in ("tailoring_guardrails", "tailoring_guardrails_sha256", "tailoring_guardrails_confirmed_at")
+        if old_cv.get("tailoring_guardrails") and old_cv.get(key) is not None
+    } if old_cv and same_text else {}
 
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", PurePosixPath(filename).name).strip("._") or "resume.tex"
     if not safe_name.lower().endswith(".tex"):
@@ -355,6 +391,7 @@ def save_and_parse_base_cv(
             "storage_bucket": CV_BUCKET, "is_base": True, "is_active": False,
             "notes": "Uploaded as an inactive base CV pending CandidateProfile parsing.",
             "cv_template_contract": setup["contract"],
+            **legacy_rules,
         }, prefer="return=representation")
         if not isinstance(inserted, list) or len(inserted) != 1 or str(inserted[0].get("user_id")) != user_id:
             raise PersistenceError("The new CV version could not be verified as owned by the current user.")
@@ -395,9 +432,15 @@ def save_and_parse_base_cv(
             if _rollback_activation(client, user_id=user_id, new_cv_id=cv_id, new_profile_id=profile_id, old_cv_id=old_cv_id, old_profiles=old_profiles):
                 raise PersistenceError("The new CV/Profile pair failed read-back verification; the previous pair was restored.")
             raise PersistenceError("CV/Profile read-back failed and rollback could not be fully verified; inspect this user's Profile before continuing.")
+        carried = (
+            _carry_tailored_cvs(client, user_id=user_id, old_cv_id=old_cv_id, new_cv_id=cv_id)
+            if same_text and old_cv_id is not None else None
+        )
         return {
             "cv_version_id": cv_id, "candidate_profile_id": profile_id, "input_sha256": sha256_bytes(data),
             "profile_reused": reused is not None,
+            # None: the visible text changed, so older tailored CVs stay with the old version.
+            "tailored_cvs_carried": carried,
         }
     except Exception:  # noqa: BLE001 - clean up on any failure, then re-raise
         if cv_row is None:

@@ -171,7 +171,7 @@ def load_diff_context(client: SupabaseRestClient, tailored_cv_id: int, user_id: 
     base_rows = _rows(
         client,
         "cv_versions",
-        {"select": "id,user_id,is_base,is_active,storage_bucket,file_path,label,created_at", "id": f"eq.{source_id}", "user_id": f"eq.{owner_id}"},
+        {"select": "id,user_id,is_base,is_active,storage_bucket,file_path,label,created_at,tailoring_guardrails", "id": f"eq.{source_id}", "user_id": f"eq.{owner_id}"},
     )
     if len(base_rows) != 1:
         raise PersistenceError("The source CV for this tailored version could not be found.")
@@ -365,7 +365,9 @@ def _render_tailoring_review(context: DiffContext) -> None:
     tabs = st.tabs(["Changes and reasons", "Job requirement coverage", "Checks"])
     with tabs[0]:
         try:
-            changes = describe_plan(context.base_source, plan, report)
+            changes = describe_plan(
+                context.base_source, plan, report, base_guardrails=context.base.get("tailoring_guardrails"),
+            )
         except ValueError:
             st.error("The stored tailoring plan could not be read.")
             changes = ()

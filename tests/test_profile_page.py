@@ -1,5 +1,6 @@
 import copy
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -39,6 +40,7 @@ class FakeProfileClient:
         self.storage = {("cv-artifacts", "user-a/base/old.tex"): VALID_TEX}
         self.search_rows = []
         self.rules_rows = []
+        self.fail_carry = False
         self.writes = []
         self.next_cv = 2
         self.next_profile = 12
@@ -87,6 +89,15 @@ class FakeProfileClient:
             row = {"id": len(self.search_rows) + 1, **payload}
             self.search_rows.append(row)
             return [copy.deepcopy(row)]
+        if path.startswith("/rest/v1/cv_versions?") and method == "PATCH" and "source_cv_version_id=eq." in path:
+            if self.fail_carry:
+                raise PersistenceError("carry failed")
+            filters = {key: value[0].removeprefix("eq.") for key, value in parse_qs(path.split("?", 1)[1]).items()}
+            assert set(filters) == {"user_id", "is_base", "source_cv_version_id"} and filters["is_base"] == "false"
+            for row in self.cvs:
+                if (row["user_id"], row["is_base"], str(row.get("source_cv_version_id"))) == (filters["user_id"], False, filters["source_cv_version_id"]):
+                    row.update(payload)
+            return None
         if path.startswith("/rest/v1/cv_versions?") and method == "PATCH":
             cv_id = int(path.split("id=eq.", 1)[1].split("&", 1)[0])
             row = next(row for row in self.cvs if row["id"] == cv_id and row["user_id"] == "user-a")
@@ -242,6 +253,53 @@ def test_upload_parses_again_unless_the_old_profile_is_safe_to_reuse(data, row_u
     result = save_and_parse_base_cv(client, user_id="user-a", filename="new.tex", data=data, parser=_parse_and_count(calls), model="test")
     assert calls == [2]
     assert result["profile_reused"] is False
+
+
+def _with_tailored_cvs(client):
+    client.cvs += [
+        {"id": 90, "user_id": "user-a", "is_base": False, "is_active": False, "job_id": 5, "source_cv_version_id": 1},
+        {"id": 91, "user_id": "user-a", "is_base": False, "is_active": False, "job_id": 6, "source_cv_version_id": 77},
+        {"id": 92, "user_id": "user-b", "is_base": False, "is_active": False, "job_id": 5, "source_cv_version_id": 1},
+    ]
+    return client
+
+
+def _sources(client):
+    return {row["id"]: row["source_cv_version_id"] for row in client.cvs if not row["is_base"]}
+
+
+@pytest.mark.parametrize("row_updates", [{}, {"parser_version": "older"}], ids=["profile-reused", "profile-parsed-again"])
+def test_comment_only_upload_keeps_tailored_cvs_with_the_active_cv(row_updates):
+    client = _with_tailored_cvs(_reusable_client(**row_updates))
+    legacy = {"tailoring_guardrails": {"version": 1}, "tailoring_guardrails_sha256": "a" * 64, "tailoring_guardrails_confirmed_at": "2026-12-01"}
+    client.cvs[0].update(legacy)
+    result = save_and_parse_base_cv(
+        client, user_id="user-a", filename="new.tex", data=_comment_only_edit(VALID_TEX), parser=_parse_and_count([]), model="test",
+    )
+    assert result["tailored_cvs_carried"] is True
+    # Only this user's CVs made from the replaced version move.
+    assert _sources(client) == {90: result["cv_version_id"], 91: 77, 92: 1}
+    new = next(row for row in client.cvs if row["id"] == result["cv_version_id"])
+    assert {key: new[key] for key in legacy} == legacy
+
+
+def test_visible_change_leaves_tailored_cvs_with_the_old_version():
+    client = _with_tailored_cvs(_reusable_client())
+    client.cvs[0]["tailoring_guardrails"] = {"version": 1}
+    data = VALID_TEX.replace(b"meaningful.", b"meaningful and new.")
+    result = save_and_parse_base_cv(client, user_id="user-a", filename="new.tex", data=data, parser=_parse_and_count([]), model="test")
+    assert result["tailored_cvs_carried"] is None
+    assert _sources(client) == {90: 1, 91: 77, 92: 1}
+    assert "tailoring_guardrails" not in next(row for row in client.cvs if row["id"] == result["cv_version_id"])
+
+
+def test_failed_carry_over_does_not_fail_the_upload():
+    client = _with_tailored_cvs(_reusable_client())
+    client.fail_carry = True
+    result = save_and_parse_base_cv(client, user_id="user-a", filename="new.tex", data=VALID_TEX, parser=_parse_and_count([]), model="test")
+    assert result["tailored_cvs_carried"] is False
+    assert [row["id"] for row in client.cvs if row["is_active"]] == [result["cv_version_id"]]
+    assert _sources(client)[90] == 1
 
 
 def test_unreadable_old_cv_falls_back_to_parsing():
