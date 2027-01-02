@@ -236,11 +236,12 @@ def test_rules_that_do_not_fit_the_cv_are_skipped_with_a_note():
     ]
 
 
-def test_a_do_not_claim_the_cv_already_states_is_skipped():
+def test_a_do_not_claim_the_cv_already_states_still_applies_elsewhere():
     rules = _rules(**{"(?i)\\bCISSP\\b": "(?i)\\bOWASP ZAP\\b"})
     applied, skipped = applicable_guardrails(rules, TEMPLATE)
-    assert [item.id for item in applied.do_not_claim] == ["people-management"]
-    assert skipped == ["do_not_claim cissp skipped: this CV already says it in section PROFESSIONAL EXPERIENCE"]
+    claims = {item.id: item.except_sections for item in applied.do_not_claim}
+    assert set(claims) == {"people-management", "cissp"} and {"PROFESSIONAL EXPERIENCE", "SKILLS"} <= set(claims["cissp"])
+    assert skipped == ["do_not_claim cissp not applied in section PROFESSIONAL EXPERIENCE, SKILLS: this CV already says it there"]
 
 
 def test_rules_typed_on_profile_parse_without_comment_markers():

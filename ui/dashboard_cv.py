@@ -44,7 +44,7 @@ def tailoring_readiness(_client: SupabaseRestClient, user_id: str, cv_version_id
         return None  # let generation report the precise problem
     row = rows[0]
     if not row.get("cv_template_contract"):
-        return "The base CV does not follow the PairRole CV template. See Profile for what to fix."
+        return "PairRole cannot tailor the base CV's layout. See Profile for the reason."
     return None
 
 

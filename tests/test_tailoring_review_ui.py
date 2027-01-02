@@ -187,7 +187,7 @@ def test_profile_panel_shows_contract_errors_for_unsupported_cvs():
     profile_ui._APPTEST_CLIENT = FakeProfileClient()
     app = AppTest.from_function(profile_ui._render_profile_app_test, default_timeout=10).run()
     assert not app.exception
-    assert any("does not follow the PairRole CV template" in str(item.value) for item in app.error)
+    assert any("cannot tailor this CV's layout" in str(item.value) for item in app.error)
     assert not any(button.label == "Import rules from the CV file" for button in app.button)
 
 

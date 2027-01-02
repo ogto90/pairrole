@@ -393,6 +393,7 @@ def tailoring_fingerprint(
     reasoning_mode: str = TAILORED_CV_REASONING_MODE,
     reasoning_effort: str = TAILORED_CV_REASONING_EFFORT,
     generation: str | None = None,
+    template_contract: str | None = None,
 ) -> str:
     guardrails = tailoring_input.guardrails
     payload: dict[str, Any] = {
@@ -408,7 +409,7 @@ def tailoring_fingerprint(
             "reasoning_effort": reasoning_effort,
         },
         "guardrails_sha256": None if guardrails.is_default else guardrails.sha256(),
-        "template_contract": TEMPLATE_CONTRACT_VERSION,
+        "template_contract": template_contract or TEMPLATE_CONTRACT_VERSION,
         "renderer_version": RENDERER_VERSION,
         "system_prompt_sha256": sha256_bytes(tailoring_plan.TAILORING_PLAN_PROMPT.encode("utf-8")),
         "output_schema_sha256": plan_schema_sha256(),
@@ -555,7 +556,7 @@ def load_tailoring_template(
         template = parse_cv_template(strip_latex_comments(base_source))
     except CVTemplateError as exc:
         raise TailoredCVError(
-            "The active base CV does not follow the PairRole CV template, so it cannot be tailored: "
+            "The active base CV has a layout PairRole cannot tailor: "
             + "; ".join(exc.problems)
         ) from exc
     saved = load_tailoring_rules(client, user_id=user_id)
@@ -648,6 +649,7 @@ def generate_or_reuse_tailored_cv(
         reasoning_mode=reasoning_mode,
         reasoning_effort=reasoning_effort,
         generation=generation,
+        template_contract=template.contract,
     )
     if not force_regenerate:
         cached = _tailored_rows(
@@ -670,6 +672,7 @@ def generate_or_reuse_tailored_cv(
                 reasoning_mode=reasoning_mode,
                 reasoning_effort=reasoning_effort,
                 generation=generation,
+                template_contract=template.contract,
             )
 
     from .tailoring_guards import GuardContext

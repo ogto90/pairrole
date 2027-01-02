@@ -17,6 +17,9 @@ Contract (see the CV tailoring design):
   optional ``\\context{..}`` / ``\\techline{..}`` and one ``cvitems`` list
 * ``\\skillrow{Category}{entry, entry}`` rows
 * any other section (certifications, education, languages, ...): locked
+
+CVs that use none of these macros are read by ``cv_common_latex`` into the same
+structure; ``parse_cv_template`` picks the reader.
 """
 
 from __future__ import annotations
@@ -29,12 +32,12 @@ TEMPLATE_CONTRACT_VERSION = "pairrole-cv-template v1"
 
 
 class CVTemplateError(ValueError):
-    """The base CV does not follow the template contract."""
+    """The base CV cannot be split into editable and locked parts."""
 
     def __init__(self, problems: list[str]):
         self.problems = list(problems)
         super().__init__(
-            "The base CV does not follow the PairRole CV template contract: " + "; ".join(self.problems)
+            "The base CV cannot be read for tailoring: " + "; ".join(self.problems)
         )
 
 
@@ -373,6 +376,8 @@ class Bullet:
     start: int  # start of "\item"
     end: int  # end of the bullet text (trailing whitespace excluded)
     text_start: int
+    tail: str = ""  # closes a macro bullet such as \resumeItem{...}
+    lead: tuple[str, str] | None = None  # bold opening words: (LaTeX, plain text)
 
 
 @dataclass(frozen=True)
@@ -397,6 +402,8 @@ class SkillRow:
     entries: tuple[str, ...]
     start: int
     end: int
+    lead: str | None = None  # source around the entries; None: a \skillrow macro
+    tail: str = ""
 
 
 @dataclass(frozen=True)
@@ -437,6 +444,7 @@ class CVTemplate:
     containers: tuple[Container, ...]
     skills: SkillsBlock | None
     units: tuple[CVUnit, ...]
+    contract: str = TEMPLATE_CONTRACT_VERSION
     by_id: dict[str, CVUnit] = field(default_factory=dict, compare=False)
 
     @property
@@ -460,6 +468,7 @@ class CVTemplate:
 
 
 _SECTION_RE = re.compile(r"\\cvsection(?![A-Za-z@])")
+_CONTRACT_MACROS = ("NameStyle", "roleblock", "projectblock", "skillrow")
 _DOCUMENT_BEGIN = r"\begin{document}"
 _DOCUMENT_END = r"\end{document}"
 _ALLOWED_SUMMARY_COMMANDS = {
@@ -469,7 +478,11 @@ _ALLOWED_SUMMARY_COMMANDS = {
 
 
 def parse_cv_template(source: str) -> CVTemplate:
-    """Parse a comment-stripped CV into addressable units, or list every problem."""
+    """Parse a comment-stripped CV into addressable units, or list every problem.
+
+    A CV whose body uses the PairRole macros must follow that contract exactly;
+    any other CV goes to the common-layout reader.
+    """
 
     if has_comment_lines(source):
         raise CVTemplateError(["strip LaTeX comments before parsing the template"])
@@ -482,6 +495,10 @@ def parse_cv_template(source: str) -> CVTemplate:
         raise CVTemplateError(["missing \\begin{document} … \\end{document}"])
     preamble_end = begin
     body_start = begin + len(_DOCUMENT_BEGIN)
+    if not any(_find_command(source, name, body_start, end_doc) >= 0 for name in _CONTRACT_MACROS):
+        from .cv_common_latex import parse_common_latex  # it builds on this module
+
+        return parse_common_latex(source, body_start, end_doc, preamble_end)
 
     section_starts: list[int] = []
     index = body_start

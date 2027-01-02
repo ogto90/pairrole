@@ -23,7 +23,7 @@ from matching.candidate_profile_persistence import (
     sha256_bytes,
     supabase_data_revision,
 )
-from matching.cv_template import TEMPLATE_CONTRACT_VERSION, CVTemplateError, parse_cv_template, strip_latex_comments
+from matching.cv_template import CVTemplate, CVTemplateError, parse_cv_template, strip_latex_comments
 from matching.search_profile import SearchProfile
 from matching.tailoring_guardrails import (
     GuardrailsError,
@@ -231,16 +231,31 @@ def _rollback_activation(
 def tailoring_setup(source: str) -> dict[str, Any]:
     """Deterministic tailoring metadata for a base CV upload.
 
-    A CV outside the template contract is still accepted for matching; it just
+    A CV whose layout cannot be read is still accepted for matching; it just
     cannot be tailored, and Profile lists why. Tailoring rules live on Profile,
     not in the file, so the CV's comments are never read as rules.
     """
 
     try:
-        parse_cv_template(strip_latex_comments(source))
+        template = parse_cv_template(strip_latex_comments(source))
     except CVTemplateError as exc:
         return {"contract": None, "contract_problems": exc.problems}
-    return {"contract": TEMPLATE_CONTRACT_VERSION, "contract_problems": []}
+    return {"contract": template.contract, "contract_problems": []}
+
+
+def _layout_summary(template: CVTemplate) -> dict[str, list[str]]:
+    """What tailoring may change in this CV and which sections it never touches."""
+
+    editable = ["Summary"] if template.summary_span else []
+    editable += [
+        f"{container.name}: {len(container.bullets)} bullet{'' if len(container.bullets) == 1 else 's'}"
+        for container in template.containers
+    ]
+    if template.skills:
+        rows = len(template.skills.rows)
+        editable.append(f"{template.skills.section}: {rows} row{'' if rows == 1 else 's'} (order only; entries are removed only to fit the page limit)")
+    locked = [unit.section for unit in template.units if unit.kind == "section"]
+    return {"editable": editable, "locked": list(dict.fromkeys(locked))}
 
 
 def rules_review(source: str, saved: SavedRules | None) -> dict[str, Any]:
@@ -268,6 +283,7 @@ def rules_review(source: str, saved: SavedRules | None) -> dict[str, Any]:
     return {
         "guardrails": guardrails,
         "contract_problems": contract_problems,
+        "layout": _layout_summary(template) if template else None,
         "skipped": skipped,
         "warnings": warnings,
         # A rules block left in the CV file from before the move; Profile offers to import it.

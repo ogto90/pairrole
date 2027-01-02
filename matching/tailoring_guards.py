@@ -730,7 +730,9 @@ def check_rendered(rendered: str, plan: TailoringPlan, ctx: GuardContext) -> lis
     try:
         result = parse_cv_template(rendered)
     except CVTemplateError:
-        return [Violation(rule="G2", unit_id=None, message="rendered document no longer follows the template contract")]
+        return [Violation(rule="G2", unit_id=None, message="rendered document can no longer be read as the same CV layout")]
+    if result.contract != base.contract:
+        violations.append(Violation(rule="G2", unit_id=None, message="CV layout changed"))
     if result.preamble != base.preamble:
         violations.append(Violation(rule="G2", unit_id=None, message="preamble changed"))
     alternative = plan.alt_headline_id is not None
@@ -740,8 +742,8 @@ def check_rendered(rendered: str, plan: TailoringPlan, ctx: GuardContext) -> lis
     ):
         violations.append(Violation(rule="G2", unit_id=None, message="locked content changed"))
     if base.skills and result.skills:
-        base_rows = sorted((row.category_raw, set(row.entries_raw)) for row in base.skills.rows)
-        rows = sorted((row.category_raw, set(row.entries_raw)) for row in result.skills.rows)
+        base_rows = sorted(((row.category_raw, row.lead or "", row.tail), set(row.entries_raw)) for row in base.skills.rows)
+        rows = sorted(((row.category_raw, row.lead or "", row.tail), set(row.entries_raw)) for row in result.skills.rows)
         if [category for category, _ in base_rows] != [category for category, _ in rows] or any(
             not entries <= base_entries for (_, base_entries), (_, entries) in zip(base_rows, rows, strict=True)
         ):
