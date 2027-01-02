@@ -166,11 +166,17 @@ def _render_tailoring_rules(client: SupabaseRestClient, user_id: str, cv: dict) 
 
     if review["contract_problems"]:
         st.error(
-            "This CV cannot be tailored because it does not follow the PairRole CV template. "
-            "Fix these constructs and upload it again:"
+            "PairRole cannot tailor this CV's layout. Matching still works. "
+            "To tailor it, fix this and upload it again:"
         )
         for problem in review["contract_problems"]:
-            st.markdown(f"- {problem}")
+            st.text(f"• {problem}")
+    if layout := review["layout"]:
+        with st.expander("What tailoring can change in this CV"):
+            for line in layout["editable"]:
+                st.text(f"• {line}")
+            if layout["locked"]:
+                st.caption("Never changed: " + ", ".join(layout["locked"]))
     legacy = review["legacy_block"]
     if legacy is not None:
         if saved is not None and saved.toml.strip() == legacy.strip():

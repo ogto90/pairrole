@@ -313,8 +313,9 @@ def applicable_guardrails(
     bullet, section or sentence the active CV does not have is skipped rather
     than blocking tailoring. Skipping only ever loosens what the rule would
     have allowed the model to add (bank bullets, kept bullets, editable
-    headline lines) or tightens a do_not_claim exception; a do_not_claim the CV
-    already matches is dropped because the owner's own CV states it.
+    headline lines) or tightens a do_not_claim exception. A do_not_claim the CV
+    already states is not applied in the sections that state it, because the
+    owner wrote that, and still applies everywhere else.
     """
 
     notes: list[str] = []
@@ -353,6 +354,11 @@ def applicable_guardrails(
     headline_lines = [line for line in guardrails.editable_headline_lines if line <= headline_count]
     notes += [f"editable headline line {line} skipped: this CV has {headline_count} headline lines" for line in guardrails.editable_headline_lines if line > headline_count]
 
+    alt_headlines = guardrails.alt_headline if template.headlines else []
+    notes += [f"alternative headline {item.id} skipped: this CV has no headline lines PairRole can replace" for item in guardrails.alt_headline if item not in alt_headlines]
+    alt_summaries = guardrails.alt_summary if template.summary_span else []
+    notes += [f"alternative summary {item.id} skipped: this CV has no summary paragraph PairRole can replace" for item in guardrails.alt_summary if item not in alt_summaries]
+
     section_titles = {section.title.casefold() for section in template.sections} | {"header"}
     sections = section_plain_texts(template)
     claims: list[DoNotClaim] = []
@@ -360,10 +366,10 @@ def applicable_guardrails(
         known = [name for name in claim.except_sections if name.casefold() in section_titles]
         notes += [f"do_not_claim {claim.id}: exception for section {name} skipped; this CV has no such section" for name in claim.except_sections if name not in known]
         excepted = {name.casefold() for name in known}
-        matched = next((title for title, text in sections if title.casefold() not in excepted and any(re.search(pattern, text) for pattern in claim.patterns)), None)
-        if matched is not None:
-            notes.append(f"do_not_claim {claim.id} skipped: this CV already says it in section {matched}")
-            continue
+        stated = [title for title, text in sections if title.casefold() not in excepted and any(re.search(pattern, text) for pattern in claim.patterns)]
+        if stated:
+            notes.append(f"do_not_claim {claim.id} not applied in section {', '.join(stated)}: this CV already says it there")
+            known += stated
         claims.append(claim.model_copy(update={"except_sections": known}))
 
     document = _spaces(" ".join(text for _, text in sections))
@@ -373,6 +379,7 @@ def applicable_guardrails(
     applied = TailoringGuardrails.model_validate(guardrails.model_copy(update={
         "bank": bank, "bullet_limit": limits_list, "keep_bullets": within_limits,
         "editable_headline_lines": headline_lines, "do_not_claim": claims, "locked_text": locked,
+        "alt_headline": alt_headlines, "alt_summary": alt_summaries,
     }).model_dump(mode="python"))
     leftover = check_guardrails_against_template(applied, template)
     if leftover:  # every check above has a matching skip; this is a safety net

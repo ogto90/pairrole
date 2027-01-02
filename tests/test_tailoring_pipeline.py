@@ -236,11 +236,11 @@ def test_rules_that_do_not_fit_the_cv_are_skipped_and_recorded(monkeypatch):
     assert "b-ctf" not in ai.requests[0]["input"][1]["content"]
 
 
-def test_cv_outside_the_template_contract_fails_with_the_unsupported_constructs(monkeypatch):
+def test_cv_with_an_unreadable_layout_fails_with_the_reason(monkeypatch):
     from tests.test_tailored_cv import BASE
 
     client = FakeTailoredClient(BASE)
-    with pytest.raises(TailoredCVError, match=r"does not follow the PairRole CV template, so it cannot be tailored: no \\cvsection"):
+    with pytest.raises(TailoredCVError, match="has a layout PairRole cannot tailor: no "):
         generate_or_reuse_tailored_cv(client, **generation_args(FakeTailoredAI()))
 
 

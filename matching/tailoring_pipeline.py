@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from .cv_template import TEMPLATE_CONTRACT_VERSION, CVTemplate
+from .cv_template import CVTemplate
 from .tailoring_guardrails import TailoringGuardrails, bullet_limits, kept_bullets
 from .tailoring_guards import (
     GuardContext,
@@ -376,7 +376,7 @@ def run_tailoring(
     report = {
         "tailoring_version": TAILORED_CV_VERSION,
         "renderer_version": RENDERER_VERSION,
-        "template_contract": TEMPLATE_CONTRACT_VERSION,
+        "template_contract": ctx.template.contract,
         "guardrails_present": not guardrails.is_default,
         "guardrails_sha256": None if guardrails.is_default else guardrails.sha256(),
         "attempts": len(plans),

@@ -26,7 +26,7 @@ def upload(client, data: bytes):
     return client.cvs[-1]
 
 
-def test_setup_reports_only_the_template_contract():
+def test_setup_reports_the_layout_contract():
     assert tailoring_setup(TEMPLATE_CV) == {"contract": TEMPLATE_CONTRACT_VERSION, "contract_problems": []}
     plain = tailoring_setup(VALID_TEX.decode())
     assert plain["contract"] is None and plain["contract_problems"]

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .cv_template import Container, CVTemplate
+from .cv_template import Bullet, Container, CVTemplate
 from .tailoring_guardrails import TailoringGuardrails, bank_container
 from .tailoring_plan import TailoringPlan
 
@@ -179,7 +179,10 @@ def render_plan(
                 rendered_rows.append(source[row.start:row.end])
             else:
                 entries = ", ".join(row.entries_raw[index] for index in indexes)
-                rendered_rows.append(f"\\skillrow{{{row.category_raw}}}{{{entries}}}")
+                if row.lead is None:
+                    rendered_rows.append(f"\\skillrow{{{row.category_raw}}}{{{entries}}}")
+                else:
+                    rendered_rows.append(row.lead + entries + row.tail)
         separators = list(template.skills.separators) or ["\n"]
         text = rendered_rows[0]
         for position, row_text in enumerate(rendered_rows[1:]):
@@ -191,16 +194,25 @@ def render_plan(
     return source
 
 
+def _render_bullet(style: Bullet, text: str, *, lead: tuple[str, str] | None) -> str:
+    """New text in the list's own bullet markup, keeping bold opening words it still has."""
+
+    body = lead[0] + escape_latex(text[len(lead[1]):]) if lead and lead[1] and text.startswith(lead[1]) else escape_latex(text)
+    if body.startswith("["):  # \item [x] would read x as the item's label
+        body = "{[}" + body[1:]
+    return f"{style.head}{'' if style.head.endswith('{') else ' '}{body}{style.tail}"
+
+
 def _render_items(source: str, container: Container, final: list[tuple[str, str | None]]) -> str:
     by_id = {bullet.id: bullet for bullet in container.bullets}
-    head = container.bullets[0].head
+    first = container.bullets[0]
     parts: list[str] = []
     for unit_id, text in final:
         bullet = by_id.get(unit_id)
         if text is None and bullet is not None:
             parts.append(source[bullet.start:bullet.end])
         else:
-            parts.append(f"{bullet.head if bullet else head} {escape_latex(text or '')}")
+            parts.append(_render_bullet(bullet or first, text or "", lead=bullet.lead if bullet else None))
     separators = list(container.separators) or [container.prefix or "\n"]
     rendered = container.prefix + parts[0]
     for position, part in enumerate(parts[1:]):

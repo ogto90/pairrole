@@ -8,7 +8,7 @@ Truthfulness comes first. A plan that adds a number, tool, title or ownership cl
 
 ## Template contract (`pairrole-cv-template v1`)
 
-A base CV can be tailored only if it follows this contract. Other CVs still work for matching, and Profile lists the constructs that stop them from being tailored. There is no fallback that regenerates the whole document.
+A base CV that uses the PairRole macros (`\NameStyle`, `\roleblock`, `\projectblock` or `\skillrow`) must follow this contract exactly. Any other CV is read as a [common layout](#common-latex-layouts-common-latex-v1). There is no fallback that regenerates the whole document.
 
 | Construct | Tailoring |
 | --- | --- |
@@ -24,6 +24,21 @@ A base CV can be tailored only if it follows this contract. Other CVs still work
 | Any other section (certifications, education, languages, …) | Locked |
 
 Units get deterministic ids: `headline.1`, `summary`, `role.<employer-slug>.b01`, `project.<name-slug>.b01`, `skills.r01` (entries `skills.r01.e01` for trimming), and `locked.*` for everything else. A second role at the same employer gets the suffix `-2`.
+
+## Common LaTeX layouts (`common-latex v1`)
+
+CVs without the PairRole macros are read deterministically (`matching/cv_common_latex.py`) into the same units, so the same guards, limits and renderer apply. Supported are `\section`/`\cvsection` CVs such as plain `article`, `moderncv`, `awesome-cv` and the common `\resumeSubheading` templates, with English or German section titles.
+
+| Construct | Tailoring |
+| --- | --- |
+| `\item` lists and `\resumeItem{…}` runs under a role or project heading | Bullets can be reordered, rewritten, removed, or added from the bullet bank. The employer or project name comes from the heading (`\subsection`, `\cventry`, `\resumeSubheading`, or the text above the list) |
+| One plain paragraph in a summary or profile section, or above the first section | Editable summary |
+| `Category: entry, entry` lines in a skills section | Rows and entries can be reordered, in the CV's own markup. A list written as a sentence ("a, b, and c") moves only as a whole row |
+| Preamble, header, headings, education, certifications, languages, references, and anything not recognized | Locked, copied byte for byte |
+
+- Formatting inside a bullet is kept when the bullet is only moved. A rewritten bullet becomes plain text, except for bold opening words it still starts with.
+- There are no headline lines in these CVs, so alternative headlines are skipped, and alternative summaries are skipped when no summary paragraph was found. Profile lists both.
+- A CV with no bullet list under a role or project cannot be tailored. It still works for matching, and Profile says why. **What tailoring can change in this CV** on Profile shows what was recognized.
 
 ## Tailoring rules
 
@@ -70,7 +85,7 @@ text = "… First security hire at Example Corp."
 ```
 
 - **Validation on save.** Unknown keys, TOML errors, duplicate ids, values out of range and regexes that do not compile stop the save and list every problem; the previous rules stay in place. Leaving the editor empty and saving removes all rules.
-- **Rules that do not fit the active CV are skipped, not fatal.** Rules outlive any one CV, so a bank bullet or `bullet_limit` whose `role` matches no single role or project, a `keep_bullets` entry that does not match exactly one bullet (or would keep more than the container's limit), an `editable_headline_lines` number the CV does not have, a `locked_text` entry missing from the CV, an `except_sections` name the CV does not have, and a `do_not_claim` the CV already states are left out for that CV. Profile lists every skipped rule under the rules, and each tailored CV records the rules it used and the ones it skipped (Checks tab).
+- **Rules that do not fit the active CV are skipped, not fatal.** Rules outlive any one CV, so a bank bullet or `bullet_limit` whose `role` matches no single role or project, a `keep_bullets` entry that does not match exactly one bullet (or would keep more than the container's limit), an `editable_headline_lines` number the CV does not have, a `locked_text` entry missing from the CV, and an `except_sections` name the CV does not have are left out for that CV. A `do_not_claim` the CV already states is not applied in the sections that state it and still applies everywhere else. Profile lists every skipped rule under the rules, and each tailored CV records the rules it used and the ones it skipped (Checks tab).
 - **Trust.** Only the owner can write the rules, in the app, so saving them is the confirmation. Each tailored CV stores the rules it was generated with; the rules' SHA-256 is part of the tailoring cache identity, so editing them never reuses an older CV.
 - **Rules left in a CV file.** Base CVs used to carry the same TOML in a `% >>> pairrole-tailoring-guardrails v1` comment block. Tailoring ignores that block now. When the active CV still has one, Profile offers **Import rules from the CV file**; then remove the block from the file and upload it again. CVs tailored before the move are still explained with the block from their base CV.
 - **Comment-only uploads.** The CV parser never sees comments. When a new upload's text, with comments removed, matches the active CV's and the active profile came from the same parser version, model and schema, the profile is copied to the new CV version instead of being parsed again. Parsing is not repeatable, so a fresh parse would change the profile slightly and mark every Fit rating as old. Any visible change, or anything that cannot be checked, parses as usual. Tailored CVs made from the old version are linked to the new one, so they stay on their job cards; after a visible change they stay with the old version and leave the cards.

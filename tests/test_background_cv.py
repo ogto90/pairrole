@@ -203,7 +203,7 @@ def test_tailoring_readiness_reads_the_base_cv_state():
 
     tailoring_readiness.clear()
     client = Client({"cv_template_contract": None})
-    assert "does not follow the PairRole CV template" in tailoring_readiness(client, "user-1", 2)
+    assert "cannot tailor the base CV's layout" in tailoring_readiness(client, "user-1", 2)
     assert "is_base=eq.true" in client.paths[0] and "user_id=eq.user-1" in client.paths[0]
     tailoring_readiness.clear()
     # An old unconfirmed guardrails block no longer gates tailoring; rules live on Profile.
